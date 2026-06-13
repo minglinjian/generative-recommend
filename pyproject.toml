@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "generative-recommend"
+version = "0.1.0"
+description = "用于实践语义编码和自回归生成式推荐的 PyTorch 项目"
+requires-python = ">=3.9"
+dependencies = ["torch>=2.2,<3", "numpy>=1.24,<3", "typing-extensions>=4.5"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<9", "mypy==1.15.0"]
+
+[tool.mypy]
+files = ["common", "din", "distillation", "generation", "hstu", "mtgr", "multitask", "onerec", "rqkmeans", "rqvae", "semantic_ids", "tiger"]
+disallow_untyped_defs = true
+allow_redefinition = true
+
+[tool.setuptools.packages.find]
+include = ["rqvae*", "rqkmeans*", "semantic_ids*", "tiger*", "generation*", "onerec*", "common*", "hstu*", "multitask*", "mtgr*", "din*", "distillation*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
