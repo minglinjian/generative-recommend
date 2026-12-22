@@ -15,6 +15,7 @@ from hstu.data.events import ACTIONS, ItemIndex
 from hstu.data.schema import RankedItem
 from mtgr.schema import FeatureSchema, TokenGroup, WindowReference, WindowRequest
 
+from .data.windows import WindowBuilder
 from .data.dataset import (
     MODEL_INPUTS,
     WindowDataset,
@@ -51,7 +52,7 @@ def load_ranker(
     state = load_checkpoint(checkpoint)
     if state.get('version') != 1 or state.get('model_type') != model_type:
         raise ValueError('不支持的 MTGR checkpoint 类型或版本')
-    meta = state['data_manifest']['metadata']
+    meta = state['input_config']
     items = meta['items']
     index = ItemIndex(meta['item_ids'])
     if (fingerprint(items) != meta['item_fingerprint'] or sorted(row['item_id'] for row in items) != index.item_ids
@@ -78,7 +79,7 @@ def request_dataset(request: WindowRequest, state: Checkpoint) -> WindowDataset:
     :param state: 与当前模型匹配的权重文件内容及配套配置。
     :return: 只包含当前请求所在窗口的数据集。
     """
-    meta = state['data_manifest']['metadata']
+    meta = state['input_config']
     index = ItemIndex(meta['item_ids'])
     user = request['user_id']
     candidates = request['candidates']
@@ -87,7 +88,9 @@ def request_dataset(request: WindowRequest, state: Checkpoint) -> WindowDataset:
                      mask=[[False] * len(ACTIONS) for _ in candidates])
     reference.pop('history')
     config = state['model_config']
-    return WindowDataset([cast(WindowReference, reference)], {user: history}, index, meta['items'], config['max_history'], config['max_tokens'])
+    windows = WindowBuilder([cast(WindowReference, reference)], {user: history}, index,
+                            meta['items'], config['max_history']).build()
+    return WindowDataset(windows, config['max_tokens'])
 
 
 def rank_request(

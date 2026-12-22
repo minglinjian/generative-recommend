@@ -7,8 +7,9 @@ from common.json_io import write_lines
 from common.runtime import reserve_output_dir, write_json
 from common.validation import integer
 from onerec.cli import DEFAULT_SEED, add_batch_size, add_session_inputs, add_threads, parser_for
-from onerec.data.dataset import SessionData
-from onerec.experiment import batches, restore
+from onerec.data.dataset import batches
+from semantic_ids.catalog import Catalog
+from onerec.checkpoint import restore
 from onerec.generation import Generator
 
 from ..alignment.rollout import add_exposure_options, rollout
@@ -29,12 +30,12 @@ def main() -> None:
     integer(args.batch_size, '每批用户数', 1)
     torch.set_num_threads(integer(args.threads, '线程数', 1))
     torch.manual_seed(integer(args.seed, '随机种子', 0))
-    data = SessionData(sequences_file=args.sequences_file, catalog_file=args.catalog)
-    model = restore(args.checkpoint, data.catalog, data=data)
+    catalog = Catalog.load(args.catalog)
+    model = restore(args.checkpoint, catalog)
     if not isinstance(model, OneRecV2):
         raise ValueError('模拟奖励验证需要 V2 生成模型')
-    simulator = Simulator(data, args.sequences_file.parent, args.seed, args.dislike_rate)
-    generator = Generator(model, data.catalog)
+    simulator = Simulator(args.simulation_dir, args.seed, args.dislike_rate)
+    generator = Generator(model, catalog)
     with reserve_output_dir(args.output_dir):
         records = []
         positive = negative = total = 0

@@ -12,9 +12,8 @@ from torch.utils.data import TensorDataset
 
 from common.cli import RQ_VAE, add_sample_files, parser_for, training_options
 from common.items.dataset import load_prepared_items
-from common.items.preprocessing import fit_standardizer, standardize
 from common.runtime import reserve_output_dir, resolve_device
-from common.samples import Split
+from common.samples import Split, training_files
 from common.schema import FilePath, SplitFiles
 from common.training import TrainingOutput, training_loader, validate_training_options
 from common.validation import integer
@@ -36,9 +35,9 @@ def train(
     threads: int = 1,
     split_files: Optional[SplitFiles] = None,
 ) -> dict[str, object]:
-    """使用训练商品拟合标准化参数和码本，按验证重构误差选择并保存最优模型。
+    """使用已标准化的训练商品向量拟合码本，按验证重构误差选择并保存最优模型。
 
-    :param data_dir: 包含样本清单与固定切分文件的目录。
+    :param data_dir: 包含输入配置与固定切分文件的目录。
     :param output_dir: 写入本次产物的目录，须不存在或为空。
     :param epochs: 可选，完整遍历训练集的轮数。
     :param seed: 可选，控制随机初始化或抽样顺序的种子。
@@ -47,7 +46,7 @@ def train(
     :param learning_rate: 可选，优化器每步更新参数的学习率。
     :param kmeans_iterations: 可选，初始化各层码本时运行的聚类轮数。
     :param threads: 可选，CPU 计算使用的线程数。
-    :param split_files: 可选，只读取映射中列出的切分，省略整个映射时读取目录中的全部切分。
+    :param split_files: 可选，只读取映射中列出的切分，仅使用训练和验证文件。
     :return: 最优轮次、各切分的重构与量化损失、模型配置及运行统计。
     """
     validate_training_options(epochs, batch_size, learning_rate, seed, threads)
@@ -63,15 +62,13 @@ def train(
     np.random.seed(seed)
     torch.manual_seed(seed)
     start = time.perf_counter()
-    parts, manifest = load_prepared_items(data_dir, split_files=split_files)
-    training_raw = parts[Split.TRAIN]['embeddings']
-    model = RQVAE(input_dim=training_raw.shape[1]).to(selected_device)
+    parts, stats = load_prepared_items(data_dir, split_files=training_files(data_dir, split_files))
+    training = parts[Split.TRAIN]['embeddings']
+    model = RQVAE(input_dim=training.shape[1]).to(selected_device)
     codebook_size = model.config['codebook_size']
-    if len(training_raw) < codebook_size:
+    if len(training) < codebook_size:
         raise ValueError(f'训练样本数不能少于 {codebook_size} 个码字')
-    mean, std = fit_standardizer(training_raw)
-    normalized = {name: standardize(part['embeddings'], mean, std) for name, part in parts.items()}
-    training, validation, testing = (normalized[name] for name in Split.ALL)
+    validation = parts[Split.VALIDATION]['embeddings']
     with torch.no_grad():
         # 码本量化的是编码器输出。分批编码训练集，再在 CPU 上用全部潜向量初始化中心。
         latents = torch.cat([
@@ -90,7 +87,7 @@ def train(
     with reserve_output_dir(output_dir):
         output = TrainingOutput(
             output_dir, model_config=model.config, training_config=config,
-            mean=mean, std=std, data_manifest=manifest,
+            mean=torch.tensor(stats['mean']), std=torch.tensor(stats['std']),
         )
         best_mse = float('inf')
         for epoch in range(1, epochs + 1):
@@ -110,8 +107,7 @@ def train(
 
         best_model, checkpoint = load_model(output.best_path, device)
         summary = dict(
-            num_train=len(training), num_validation=len(validation), num_test=len(testing), best_epoch=checkpoint['epoch'],
-            test=evaluate(best_model, testing, batch_size),
+            num_train=len(training), num_validation=len(validation), best_epoch=checkpoint['epoch'],
             initial_validation=initial_validation, mean_baseline_validation_mse=baseline_mse,
             best_validation=evaluate(best_model, validation, batch_size),
             best_train=evaluate(best_model, training, batch_size),

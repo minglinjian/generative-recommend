@@ -1,9 +1,15 @@
 """一次曝光从原始反馈到监督学习、偏好学习的记录。"""
-from typing import TypedDict
+from typing import Final, TypedDict
 
 from common.schema import HistoryReference, ItemId
 
 TASK = 'onerec_context'
+REQUESTS_FILE = 'requests_train.txt'
+REWARD_FILE = 'reward_train.txt'
+TIGER_FILE = 'tiger_train.txt'
+SIMULATOR_FILE = 'simulator.txt'
+CHOSEN: Final = 'chosen'
+REJECTED: Final = 'rejected'
 
 
 class VideoFeedback(TypedDict):
@@ -53,14 +59,16 @@ class SessionSample(HistoryReference):
     reward: float
 
 
-class SessionExample(SessionSample):
+class SessionInput(TypedDict):
     context: UserContext
     history: list[ItemId]
 
 
-class CandidateList(TypedDict):
-    context: UserContext
-    history: list[ItemId]
+class SessionExample(SessionSample, SessionInput):
+    """带真实曝光标签的离线样本。"""
+
+
+class CandidateList(SessionInput):
     target: list[ItemId]
 
 

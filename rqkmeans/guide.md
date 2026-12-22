@@ -29,8 +29,6 @@ python3 -m rqkmeans.data.prepare --output-dir artifacts/rqkmeans/data --n-items 
 ```bash
 python3 -m rqkmeans.train \
   --train-file artifacts/rqkmeans/data/train.txt \
-  --validation-file artifacts/rqkmeans/data/validation.txt \
-  --test-file artifacts/rqkmeans/data/test.txt \
   --output-dir artifacts/rqkmeans/model --codebook-size 4 --iterations 5
 ```
 
@@ -41,6 +39,7 @@ python3 -m rqkmeans.train \
 ```bash
 python3 -m rqkmeans.export --checkpoint artifacts/rqkmeans/model/model.pt \
   --data artifacts/rqkmeans/data/items.txt --output-dir artifacts/rqkmeans/output
+python3 -m rqkmeans.evaluate --checkpoint artifacts/rqkmeans/model/model.pt --validation-file artifacts/rqkmeans/data/validation.txt --test-file artifacts/rqkmeans/data/test.txt > artifacts/rqkmeans/output/evaluation.json
 ```
 
 核对 `output/semantic_ids.csv` 与商品 ID，再用 `output/catalog.json` 交给下游。

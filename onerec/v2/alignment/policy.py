@@ -5,7 +5,7 @@ from typing import Optional
 import torch
 from torch import Tensor
 
-from onerec.data.dataset import sources
+from onerec.data.dataset import collate_user_features
 from onerec.generation import Generator
 from onerec.data.schema import UserContext
 from onerec.features.context import Source
@@ -38,7 +38,7 @@ def sample(generator: Generator, histories: list[list[int]],
            contexts: Optional[list[UserContext]] = None) -> Exposure:
     """固定曝光时的码位概率，后续多次更新期间不再改变。"""
     model = generator.model.eval()
-    source = sources(generator.catalog, histories, model.config['max_history'], contexts)
+    source = collate_user_features(generator.catalog, histories, model.config['max_history'], contexts)
     memory, padding = model.encode(source)
     boundary = torch.full((len(histories), 1), Vocabulary.bos)
     tokens = boundary[:, :0]

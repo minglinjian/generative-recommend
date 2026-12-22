@@ -48,7 +48,7 @@ flowchart TD
 
 每件曝光候选展开为一条 `exposure`，反馈按实际发生时间插入同一用户的序列。同秒事件按请求 ID、商品 ID、行为顺序排列，行为顺序为曝光、点击、收藏、购买。这个顺序只用于稳定存储，取历史时排除目标所在秒的所有事件。
 
-请求 384 在用户 0 的 `sequence` 中对应以下位置，下标从 0 开始。
+请求 384 在用户 0 的原始事件序列中对应以下位置，下标从 0 开始。
 
 | 下标 | 时间戳 | 事件 |
 |---|---|---|
@@ -61,23 +61,19 @@ flowchart TD
 
 排序与召回分别写入 `artifacts/hstu/ranking/data/` 和 `artifacts/hstu/retrieval/data/`。各目录独立保存以下文件。
 
-- `sequences.txt` 每行有整数 `user_id` 和按时间排列的 `sequence` 数组，每个事件包含 `item_id`、`action`、`timestamp`、`request_id`。
-- `train.txt`、`validation.txt`、`test.txt` 按 `user_id` 关联序列。`history_end` 是严格早于当前时刻的事件数。令 `end = history_end`，实际输入为 `sequence[max(0, end - max_history):end]`，同秒事件全部排除。
-- 序列同目录的 `meta.txt` 是[样本清单](../../common/README.md#数据存储与动态序列协议)。`metadata.event_meta` 保留原始时间规则，`item_ids` 固定商品映射，`source_fingerprint` 绑定原始日志，`split_rule` 说明按请求还是点击切分。
+- `train.txt`、`validation.txt`、`test.txt` 每行保存等长的 `item_ids`、`actions`、`timestamps`。准备时取严格早于目标时刻的最近 `--max-history` 条事件，排除同秒事件。排序在末尾追加候选，召回只保留历史。空历史使用起始标记。
+- `config.txt` 保存商品词表和历史上限。排序还保存训练集拟合的基线。
+- 样本同目录的 `meta.txt` 是[样本清单](../../common/README.md#数据存储与样本协议)。`metadata.event_meta` 保留原始时间规则，`item_ids` 固定商品映射，`source_fingerprint` 绑定原始日志，`split_rule` 说明按请求还是点击切分。
 
-验证和测试期间，模型权重固定，历史随时间向前滚动。更早的切分中已发生的事件也能进入历史。要查看实际截取的样本，见[动态样本调试](../../common/README.md#动态样本调试)。
+验证和测试期间，模型权重固定，历史随时间向前滚动。更早的切分中已发生的事件也能进入历史。要查看实际截取的样本，见[查看训练样本](../../common/README.md#查看训练样本)。
 
 ## 排序样本
 
-按曝光时间切分。训练、验证、测试区间依次为 `[0, train_end)`、`[train_end, validation_end)`、`[validation_end, observed_until)`。请求 384 在 `ranking/data/test.txt` 中对应一行。
+按曝光时间切分。训练、验证、测试区间依次为 `[0, train_end)`、`[train_end, validation_end)`、`[validation_end, observed_until)`。请求 384 在 `ranking/data/test.txt` 中有四行，共享 `request_id=384` 和同一段历史，`timestamps` 最后一项是曝光时间 1704184605。每行的 `item_id` 分别是 17、23、3、9，`labels` 和 `mask` 是该候选的三项标签和成熟标记。
 
-```json
-{"request_id":384,"user_id":0,"timestamp":1704184605,"candidates":[17,23,3,9],"history_end":304,"labels":[[0,0,0],[0,0,0],[0,0,0],[1,0,0]],"mask":[[true,true,true],[true,true,true],[true,true,true],[true,true,true]]}
-```
-
-1. **取历史。** 曝光前有 304 条事件。`max_history=20` 时读取 `sequence[284:304]`，本次曝光的 4 件商品作为候选单独输入。
+1. **取历史。** 曝光前有 304 条事件，默认写入最近 20 条。
 2. **判断标签是否成熟。** 每件候选对应一行，三列依次为点击、收藏、购买。若曝光时间加该行为的观察窗口不晚于所在切分的截止时间，`mask` 为真。示例窗口依次为 1 小时、1 天、7 天。
-3. **填写标签。** 对成熟标签，窗口内发生反馈记 1，未发生记 0。商品 9 从曝光到点击相隔 2,143 秒，在 1 小时内，因此第四行是 `[1, 0, 0]`。未成熟标签统一填 0 且 `mask=false`，即使已观察到正反馈也跳过损失计算。
+3. **填写标签。** 对成熟标签，窗口内发生反馈记 1，未发生记 0。商品 9 从曝光到点击相隔 2,143 秒，在 1 小时内，因此第四行是 `[1, 0, 0]`。未成熟标签统一填 0 且 `mask=false`，即使已观察到正反馈也跳过损失计算。准备训练集时剔除三项均未成熟的候选。
 
 **标签成熟看切分截止时间，历史可见性看当前请求时间。** 例如第 10 天曝光，第 11 天购买，训练集截止到第 12 天。购买窗口要到第 17 天才结束，因此这次曝光的购买标签被掩码。第 13 天的请求仍可在历史中看到第 11 天的购买。
 
@@ -85,26 +81,21 @@ flowchart TD
 
 按点击时间切分，训练和验证沿用上面的区间，测试区间包含右端点 `observed_until`。如果曝光和点击跨越切分边界，两条路线的样本会落入不同切分。请求 384 的点击在 `retrieval/data/test.txt` 中对应一行。
 
-```json
-{"user_id":0,"timestamp":1704186748,"request_id":384,"position":308,"history_end":308,"target":9}
-```
-
-- `position=308` 指向点击事件本身，读取 `sequence[308]` 可核对目标商品 `target=9`。
-- `history_end=308` 表示点击前有 308 条事件。`max_history=20` 时读取 `sequence[288:308]`，其中包括本次请求的 4 条曝光。点击本身不进入历史。
-- 如果同秒还有排在该点击前面的事件，`history_end` 会小于 `position`。空历史用起始标记编码。
+- `user_id=0`，点击时间 `timestamp=1704186748`，`target` 为从零开始的商品类别，本例中商品 9 对应 `target=9`。
+- 点击前有 308 条事件，默认保存最近 20 条，包括本次请求的 4 条曝光。点击本身与同秒事件都不进入历史。
 
 ## 排序与召回的区别
 
 | 对比项 | 排序 | 召回 |
 |---|---|---|
-| 一行样本对应什么 | 一次曝光请求，未收到反馈也保留 | 一次点击，没有点击就没有该目标 |
+| 一行样本对应什么 | 一个曝光候选，未收到反馈也保留 | 一次点击，没有点击就没有该目标 |
 | 以哪个时刻切分和截取历史 | 曝光时间 | 点击时间 |
 | 请求 384 的历史截止位置 | 304，排除本次曝光 | 308，包含点击前的 4 条曝光 |
 | 监督信号 | 每件候选的三项标签及掩码 | 被点击的商品 ID |
 
 ## 推理输入与输出
 
-训练时按 `history_end` 查序列，推理时调用方直接提供截止时刻之前的 `history`，模型按权重中保存的历史长度截断。
+训练时直接读取编码后的三列序列，推理时调用方直接提供截止时刻之前的 `history`，模型按权重中保存的历史长度截断。
 
 - [排序请求](../../examples/hstu/ranking/request.txt)提供 `timestamp`、`history` 和 `candidates`。输出按 `item_id` 关联三项概率 `probabilities` 和加权分数 `score`。
 - [召回快照](../../examples/hstu/retrieval/user_snapshots.txt)每行提供 `user_id`、`timestamp` 和 `history`。导出的 `vectors.pt` 保存 `user_vectors` 和 `item_vectors`，行号分别对应 `metadata.json` 的 `users` 和 `item_ids`。两组向量经过 L2 归一化，可直接计算点积。

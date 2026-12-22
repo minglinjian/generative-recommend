@@ -239,5 +239,6 @@ class EventLog:
         :param split: 要读取的固定切分名称。
         :param max_history: 最多保留的最近历史事件数，不含当前候选。
         """
-        from common.sequences import IndexedExamples
-        return list(IndexedExamples(self.references(split), self.histories, max_history))
+        from common.sequences import build_sample
+        return [cast(RankingExample, build_sample(row, self.histories, max_history))
+                for row in self.references(split)]

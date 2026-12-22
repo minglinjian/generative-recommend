@@ -5,15 +5,25 @@ from typing import Optional
 from common.cli import RQ_VAE, parser_for
 from common.items.dataset import load_items
 from common.schema import FilePath, Manifest
-from common.sequences import save_sequence_samples
+from common.samples import save_samples
+from common.sequences import DEFAULT_HISTORY, STORAGE, add_history_limit, slice_history
 from semantic_ids.catalog import Catalog
 from tiger.baselines import popular_items
+from tiger.data.schema import TASK, TargetExample
 from tiger.data.sequences import load_sequences, sequence_references
 
 from .synthetic import generate_sequences
 
 DEFAULT_ITEMS = RQ_VAE / 'data/items.txt'
 SIMULATION_DEFAULTS = dict(n_users=1000, min_length=20, max_length=50, seed=42)
+
+
+def encode_target(catalog: Catalog, history: list[int], target: int, max_history: int) -> TargetExample:
+    """准备好编码器输入、右移解码输入和含结束标记的标签。"""
+    vocab = catalog.vocabulary
+    codes = list(vocab.encode(catalog.item_to_sid[target]))
+    return dict(source=list(catalog.encode_history(history, max_history)), target=target,
+                inputs=[vocab.bos, *codes], labels=[*codes, vocab.eos])
 
 
 def prepare(
@@ -25,9 +35,11 @@ def prepare(
     min_length: Optional[int] = None,
     max_length: Optional[int] = None,
     seed: Optional[int] = None,
+    max_history: int = DEFAULT_HISTORY,
 ) -> Manifest:
-    """保存完整 Item 序列、固定 next-item 目标位置及训练前缀基线。
+    """保存历史商品、下一商品目标及训练前缀基线。
 
+    :param max_history: 每条样本保存的最近历史上限。
     :param output_dir: 写入本次产物的目录，须不存在或为空。
     :param catalog_path: 商品语义目录 JSON 文件路径。
     :param sequences_path: 可选，导入已有交互序列的文件路径。
@@ -58,21 +70,28 @@ def prepare(
     for sequence in sequences.values():
         if any(type(item) is not int or item not in catalog.item_to_sid for item in sequence):
             raise ValueError('序列包含未知或非整数 item_id')
-    splits = sequence_references(sequences)
+    splits = {}
+    for split, targets in sequence_references(sequences).items():
+        examples = []
+        for row in targets:
+            history = slice_history(sequences[row['user_id']], row['history_end'], max_history)
+            examples.append(encode_target(catalog, history, row['target'], max_history))
+        splits[split] = examples
     baseline = popular_items(sequences, catalog.item_ids)
-    metadata = dict(num_users=len(sequences), catalog_fingerprint=catalog.fingerprint,
+    metadata = dict(storage=STORAGE, max_history=max_history, num_users=len(sequences), catalog_fingerprint=catalog.fingerprint,
                     baseline=baseline, split_rule='per_user_last_two',
                     source_mode='imported' if sequences_path is not None else 'synthetic')
     if sequences_path is None:
         metadata['generator'] = options
-    manifest = save_sequence_samples(output_dir, 'sid_next_item', splits, sequences, metadata,
-                                     write_assets=lambda directory: catalog.save(directory / 'catalog.json'))
-    return manifest
+    return save_samples(output_dir, TASK, splits, metadata,
+                        write_assets=lambda directory: catalog.save(directory / 'catalog.json'),
+                        input_config=dict(max_history=max_history, baseline=baseline))
 
 
 def main() -> None:
     """解析命令行选项，准备 SID 推荐的固定 TXT 样本。"""
     parser = parser_for('准备 SID 推荐的固定 TXT 样本')
+    add_history_limit(parser)
     parser.add_argument('--output-dir', required=True, help='新建或空的输出目录')
     parser.add_argument('--catalog', dest='catalog_path', type=Path, default=RQ_VAE / 'output/catalog.json',
                         help='商品 ID 与语义 ID 映射')

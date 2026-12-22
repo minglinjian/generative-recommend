@@ -36,7 +36,7 @@ RQ-VAE 和 RQ-KMeans 都能为 TIGER 和 OneRec 提供语义 ID。更换量化�
 
 ### 从函数签名读懂数据
 
-以 OneRec 为例，从 [Session](onerec/data/schema.py) 可以查到一次曝光包含哪些视频反馈。[SessionRules](onerec/data/sessions.py) 把反馈转成 `SessionSample`，其中 `history_end` 是不包含右端点的历史截止位置。[SessionData.examples](onerec/data/dataset.py) 按需展开历史，得到含商品历史与用户上下文的 `SessionExample`。[特征模块](onerec/features/context.py) 分别处理画像、短期曝光与长期行为，目标列表仍按 SID 右移监督。
+以 OneRec 为例，从 [Session](onerec/data/schema.py) 可以查到一次曝光包含哪些视频反馈。[SessionRules](onerec/data/sessions.py) 把反馈转成 `SessionSample`，其中 `history_end` 是不包含右端点的历史截止位置。[准备入口](onerec/data/prepare.py) 写入已编码的历史、画像、行为特征、右移输入和标签。[training_batch](onerec/data/dataset.py) 将监督样本转为张量并补齐。[特征模块](onerec/features/context.py) 分别处理画像、短期曝光与长期行为，目标列表仍按 SID 右移监督。
 
 其他任务的字段定义见 [共享类型](common/schema.py)、[TIGER](tiger/data/schema.py)、[HSTU](hstu/data/schema.py)、[MTGR 与 DIN](mtgr/schema.py) 和 [多任务](multitask/data/schema.py)。张量维度写在组批和模型方法旁，常用的 `B`、`L`、`D` 分别表示批量、序列长度和隐藏维度。
 
@@ -80,8 +80,8 @@ python3 -m pytest -q
 
 ## 通用运行约定
 
-1. 先准备数据，再训练和评估或导出。准备时固定训练、验证、测试归属。两个量化模块导出的目录供下游准备数据使用，HSTU 召回导出的向量供检索使用，其他推荐模型的导出命令则用具体请求生成预测。
-2. 训练集学习参数，验证集按模块规则用于选模或调参，测试集检查最终结果。标签“成熟”指观察窗口已结束；未成熟反馈不直接作为负例。
+1. 先准备数据，再训练和评估或导出。准备时完成特征处理、ID 编码、历史截取、标签构造、样本筛选和切分，写出 `train.txt`、`validation.txt` 和 `test.txt`，训练直接加载[完整样本](common/README.md#数据存储与样本协议)。两个量化模块导出的目录供下游准备数据使用，HSTU 召回导出的向量供检索使用，其他推荐模型的导出命令则用具体请求生成预测。
+2. 训练集学习参数，验证集按模块规则用于选模或调参，测试集只供独立评估。输入配置 `config.txt` 与样本放在一起，训练不读取离线清单 `meta.txt`。标签“成熟”指观察窗口已结束；未成熟反馈不直接作为负例。
 3. `artifacts/` 保存各模块的本地产物；具体目录和结果检查方法见模块文档。模型与数据不纳入 Git，示例和文档纳入版本管理。
 4. 输出目录通常必须为空或不存在；命令中的 `>` 是 shell 重定向，会覆盖同名报告，重复运行时请另选报告名。
 5. 模型权重文件称为 checkpoint（通常为 `.pt`）；当前支持固定权重重载，不支持优化器断点续训。
@@ -99,10 +99,10 @@ bash scripts/generate_artifacts.sh
 | 产物目录 | 阅读内容 |
 |---|---|
 | `artifacts/rqvae/`、`artifacts/rqkmeans/` | 商品向量、量化模型、SID 目录与编码指标 |
-| `artifacts/tiger/` | 完整序列与目标引用、生成模型、推荐结果与评估 |
+| `artifacts/tiger/` | 历史与下一商品样本、生成模型、推荐结果与评估 |
 | `artifacts/onerec/` | 共享会话、V1 列表奖励与 IPA 偏好对、[V2 模拟曝光与 GBPO](onerec/v2/README.md) 及 `output/comparison.json` 对照报告 |
 | `artifacts/hstu/shared/events/` | 排序与向量生成共用的模拟曝光和反馈日志 |
-| `artifacts/hstu/ranking/`、`artifacts/hstu/retrieval/` | 各自的序列与目标引用、模型、评分或向量输出 |
+| `artifacts/hstu/ranking/`、`artifacts/hstu/retrieval/` | 候选级排序样本与点击召回样本、模型、评分或向量输出 |
 | `artifacts/mtgr/` | 原始日志、准备数据、精排模型及输出；`teacher/` 是蒸馏教师模型 |
 | `artifacts/din/` | 复用 MTGR 准备数据；`baseline/`、`logit/`、`mse/`、`cosine/`、`relation/` 保存基线与蒸馏模型，每项含评估和评分输出 |
 | `artifacts/multitask/` | 混合任务模拟数据、六种优化策略模型及 PCGrad 预测示例 |

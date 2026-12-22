@@ -49,35 +49,26 @@ def add_sample_files(
     parser: ArgumentParser,
     root: Path,
     *,
-    sequences: bool = False,
-    splits: Sequence[str] = Split.ALL,
+    splits: Sequence[str] = Split.FIT,
 ) -> None:
-    """训练结束还会评估测试集。独立评估只声明可选的评估切分。
+    """训练默认只读取训练集和验证集。独立评估单独声明切分。
 
     :param parser: 要原地添加选项的命令行解析器。
     :param root: 实验根目录，默认从其 data 子目录读取样本。
-    :param sequences: 可选，是否同时注册用户完整序列文件参数。
     :param splits: 可选，需要暴露文件选项的切分名称。
     """
     data = root / 'data'
-    selectable = Split.TRAIN not in splits and Split.VALIDATION in splits
     if Split.TRAIN in splits:
         parser.add_argument('--train-file', type=Path, default=data / f'{Split.TRAIN}.txt',
-                            help='训练样本，用于拟合模型和训练集统计量')
+                            help='已准备好的训练样本')
     if Split.VALIDATION in splits:
         parser.add_argument('--validation-file', type=Path,
-                            default=None if selectable else data / f'{Split.VALIDATION}.txt',
+                            default=data / f'{Split.VALIDATION}.txt',
                             help='验证样本，用于比较模型在留出数据上的表现')
-    parser.add_argument('--test-file', type=Path,
-                        default=None if selectable else data / f'{Split.TEST}.txt',
-                        help='测试样本，用于报告最终指标')
-    if selectable:
-        parser.epilog = '只读取 --split 选中的样本，省略路径时从序列所在目录读取。'
-    if sequences:
-        parser.add_argument('--sequences-file', type=Path, default=data / 'sequences.txt',
-                            help='用户完整序列，按样本截止位置截取历史，同目录提供清单')
-    else:
-        parser.epilog = '从训练文件所在目录读取 meta.txt。'
+    if Split.TEST in splits:
+        parser.add_argument('--test-file', type=Path, default=data / f'{Split.TEST}.txt',
+                            help='测试样本，用于报告最终指标')
+    parser.epilog = '从训练文件所在目录读取模型输入配置，独立评估从所选切分所在目录读取。'
 
 
 def evaluation_files(args: Namespace) -> dict[str, Path]:
@@ -86,17 +77,17 @@ def evaluation_files(args: Namespace) -> dict[str, Path]:
     :param args: 含验证与测试文件路径的评估参数。
     :return: 只含当前评估切分及其路径的映射。
     """
-    path = getattr(args, f'{args.split}_file') or args.sequences_file.parent / f'{args.split}.txt'
+    path = getattr(args, f'{args.split}_file')
     return {args.split: path}
 
 
 def training_options(args: Namespace) -> JsonRow:
-    """用序列文件所在目录定位清单，未指定序列文件时使用训练文件所在目录。各切分按指定路径读取。
+    """用训练文件所在目录定位输入配置。各切分按指定路径读取。
 
     :param args: 当前命令解析出的选项，包含数据路径和运行参数。
     :return: 可作为关键字传给训练入口的选项，含数据目录和切分路径。
     """
     options = vars(args).copy()
-    files = {split: options.pop(f'{split}_file') for split in Split.ALL}
-    anchor = options.get('sequences_file', files[Split.TRAIN])
+    files = {split: options.pop(f'{split}_file') for split in Split.FIT if f'{split}_file' in options}
+    anchor = files[Split.TRAIN]
     return dict(options, data_dir=anchor.parent, split_files=files)

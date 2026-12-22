@@ -15,7 +15,7 @@ from semantic_ids.catalog import Catalog
 from semantic_ids.prefix_tree import PrefixTree
 from semantic_ids.vocabulary import TokenSequence, Vocabulary
 
-from .data.dataset import sources
+from .data.dataset import collate_user_features
 
 
 class Generator:
@@ -81,7 +81,7 @@ class Generator:
         integer(beam_width, '搜索宽度', 1)
         if not histories:
             raise ValueError('历史批次不能为空')
-        source = sources(self.catalog, histories, self.model.config['max_history'], contexts)
+        source = collate_user_features(self.catalog, histories, self.model.config['max_history'], contexts)
         excluded = [set(h) if filter_history else set() for h in histories]
         if any(len(self.catalog.item_ids) - len(group) < self.size for group in excluded):
             raise ValueError('过滤后商品不足以生成完整列表')

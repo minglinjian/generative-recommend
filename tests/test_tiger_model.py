@@ -15,10 +15,15 @@ def tiny_model(catalog):
                                 num_layers=1, dim_feedforward=32, dropout=0.)
 
 
+def encoded_dataset(examples, catalog, max_history=20):
+    from tiger.data.prepare import encode_target
+    return SequenceDataset([encode_target(catalog, history, item, max_history) for history, item in examples])
+
+
 def test_causal_and_source_padding_invariance():
     catalog = Catalog([10, 20], [[0], [1]], [2])
     model = tiny_model(catalog).eval()
-    source, decoder, _ = collate_examples(list(SequenceDataset([([10], 20)], catalog)))
+    source, decoder, _ = collate_examples(list(encoded_dataset([([10], 20)], catalog)))
     changed = decoder.clone()
     changed[:, -1] = 3
     with torch.no_grad():
@@ -31,7 +36,7 @@ def test_causal_and_source_padding_invariance():
 def test_training_can_learn_small_sequence():
     catalog = Catalog([10, 20], [[0], [1]], [2])
     model = tiny_model(catalog)
-    src, dec, targets = collate_examples(list(SequenceDataset([([10], 20), ([20], 10)], catalog)))
+    src, dec, targets = collate_examples(list(encoded_dataset([([10], 20), ([20], 10)], catalog)))
     optimizer = torch.optim.AdamW(model.parameters(), lr=0.02)
     initial = float(model.loss(src, dec, targets).detach())
     for _ in range(50):
@@ -55,7 +60,7 @@ def test_wide_beam_matches_exhaustive_scores_including_eos():
     model.eval()
     for history, returned in zip([[10, 20], [30]], results):
         examples = [(history, item) for item in catalog.item_ids]
-        src, dec, labels = collate_examples(list(SequenceDataset(examples, catalog, max_history=3)))
+        src, dec, labels = collate_examples(list(encoded_dataset(examples, catalog, max_history=3)))
         with torch.no_grad():
             logprobs = model(src, dec).log_softmax(-1)
             scores = logprobs.gather(-1, labels.unsqueeze(-1)).squeeze(-1).sum(-1)

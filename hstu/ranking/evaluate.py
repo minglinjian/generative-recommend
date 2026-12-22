@@ -64,8 +64,8 @@ def fit_baseline(dataset: RankingDataset, index: ItemIndex, strength: float = 10
     counts = np.zeros_like(positive)
     for row in dataset.rows:
         slot = index.encode(row['item_id']) - 1
-        mask = row['mask'].numpy()
-        positive[slot] += row['labels'].numpy() * mask
+        mask = np.asarray(row['mask'])
+        positive[slot] += np.asarray(row['labels']) * mask
         counts[slot] += mask
     global_rate = (positive.sum(0) + 1) / (counts.sum(0) + 2)
     return ((positive + strength * global_rate) / (counts + strength)).tolist()
@@ -103,7 +103,6 @@ def evaluate_checkpoint(
     batch_size: Optional[int] = None,
     *,
     split_files: Optional[SplitFiles] = None,
-    sequences_file: Optional[FilePath] = None,
 ) -> dict[str, JsonRow]:
     """重载固定模型并评估原数据的 validation 或 test 切分，返回模型/基线指标。
 
@@ -114,14 +113,13 @@ def evaluate_checkpoint(
     :param split: 可选，要读取的固定切分名称。
     :param batch_size: 可选，单批最多处理的样本数，须为正整数。
     :param split_files: 可选，只读取映射中列出的切分，省略整个映射时读取目录中的全部切分。
-    :param sequences_file: 可选，用户完整序列文件，按样本中的截止位置截取历史。
     """
     if split not in (Split.VALIDATION, Split.TEST):
         raise ValueError('独立评估仅支持 validation 或 test')
     model, state = load_ranker(checkpoint)
     batch_size = state['training_config']['batch_size'] if batch_size is None else batch_size
-    datasets, index, _ = load_data(data_dir, model.config['max_history'],
-                                          split_files=split_files, sequences_file=sequences_file)
+    files = split_files or {split: Path(data_dir) / f'{split}.txt'}
+    datasets, index, _ = load_data(data_dir, split_files=files)
     if index.item_ids != state['item_ids']:
         raise ValueError('评估商品索引与模型不一致')
     return evaluate_model(model, datasets[split], index, state['baseline'], state['training_config']['weights'], batch_size)
@@ -132,7 +130,7 @@ def main() -> None:
     parser = parser_for('在固定时间留出集上评估 HSTU 与训练反馈率基线')
     parser.add_argument('--checkpoint', type=Path, default=RANKING / 'model/best.pt',
                         help='HSTU best.pt')
-    add_sample_files(parser, RANKING, sequences=True, splits=(Split.VALIDATION, Split.TEST))
+    add_sample_files(parser, RANKING, splits=(Split.VALIDATION, Split.TEST))
     parser.add_argument('--split', choices=[Split.VALIDATION, Split.TEST], default=Split.TEST,
                         help='选择计算指标的切分')
     parser.add_argument('--batch-size', type=int, help='评估批量，默认沿用训练配置')
@@ -140,9 +138,9 @@ def main() -> None:
     args = parser.parse_args()
     integer(args.threads, '线程数', 1)
     torch.set_num_threads(args.threads)
-    result = evaluate_checkpoint(args.checkpoint, args.sequences_file.parent, args.split, args.batch_size,
-                                 split_files=evaluation_files(args),
-                                 sequences_file=args.sequences_file)
+    files = evaluation_files(args)
+    result = evaluate_checkpoint(args.checkpoint, files[args.split].parent, args.split, args.batch_size,
+                                 split_files=files)
     print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
 
 

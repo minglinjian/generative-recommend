@@ -25,11 +25,14 @@ def test_default_model_directory_does_not_conflict_with_data(tmp_path, monkeypat
         from rqkmeans.train import main
         prepare(data_dir, n_items=80, input_dim=4)
         options = ['--codebook-size', '4', '--iterations', '2']
-    before = (data_dir / 'meta.txt').read_bytes()
+    (data_dir / 'meta.txt').unlink()
+    (data_dir / 'test.txt').unlink()
+    if task == 'rqkmeans':
+        (data_dir / 'validation.txt').unlink()
     monkeypatch.setattr(sys, 'argv', [task + '.train', *options])
     main()
     assert (data_dir.parent / 'model' / 'summary.json').is_file()
-    assert (data_dir / 'meta.txt').read_bytes() == before
+    assert not (data_dir / 'meta.txt').exists()
 
 
 def test_custom_sample_files_and_manifest(tmp_path, monkeypatch):
@@ -47,13 +50,15 @@ def test_custom_sample_files_and_manifest(tmp_path, monkeypatch):
                '--train-file', str(paths[Split.TRAIN]), '--validation-file', str(paths[Split.VALIDATION])]
     with pytest.raises(ValueError, match='指纹'):
         check_samples(directory, split_files={**paths, Split.TEST: paths[Split.VALIDATION]})
-    monkeypatch.setattr(sys, 'argv', [*options, '--test-file', str(paths[Split.TEST])])
+    paths[Split.TEST].unlink()
+    (directory / 'meta.txt').unlink()
+    monkeypatch.setattr(sys, 'argv', options)
     main()
     assert (output / 'best.pt').is_file()
 
 
-def test_event_files_and_sequences_by_path(tmp_path, monkeypatch):
-    """原始日志可分别指定，训练也必须读取改名后的序列文件。"""
+def test_event_files_and_samples_by_path(tmp_path, monkeypatch):
+    """原始日志可分别指定，训练也必须读取改名后的验证文件。"""
     from hstu.ranking.data.prepare import main as prepare
     from hstu.ranking.train import main as train
     from hstu.data.synthetic import generate
@@ -67,20 +72,19 @@ def test_event_files_and_sequences_by_path(tmp_path, monkeypatch):
         options.extend(['--meta-file' if name == 'meta' else '--' + name, str(path)])
     monkeypatch.setattr(sys, 'argv', options)
     prepare()
-    history = (data / 'sequences.txt').rename(data / 'history.txt')
+    assert not (data / 'sequences.txt').exists()
     output = tmp_path / 'model'
     monkeypatch.setattr(sys, 'argv', ['hstu.ranking.train', '--output-dir', str(output),
                                      '--train-file', str(data / 'train.txt'),
                                      '--validation-file', str(data / 'validation.txt'),
-                                     '--test-file', str(data / 'test.txt'),
-                                     '--sequences-file', str(history), '--epochs', '1'])
+                                     '--epochs', '1'])
     train()
     assert (output / 'best.pt').is_file()
 
     from hstu.ranking.evaluate import main as evaluate
-    validation = (data / 'validation.txt').rename(tmp_path / 'valid.txt')
+    validation = (data / 'validation.txt').rename(data / 'valid.txt')
     testing = (data / 'test.txt').rename(tmp_path / 'heldout.txt')
     monkeypatch.setattr(sys, 'argv', ['hstu.ranking.evaluate', '--checkpoint', str(output / 'best.pt'),
-                                     '--sequences-file', str(history), '--split', 'validation',
+                                     '--split', 'validation',
                                      '--validation-file', str(validation), '--test-file', str(testing)])
     evaluate()

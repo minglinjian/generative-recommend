@@ -29,7 +29,7 @@
 
 ## 教师如何保持固定？
 
-Teacher 使用 eval/no_grad/冻结参数；训练清单指纹与特征统计必须匹配。Teacher 与 Student 使用同一输入批次、同一候选位置，避免展开后错配。Student checkpoint 保存可独立推理的参数及训练配置；Feature 投影参数单独记录，推理不加载 Teacher 或投影头。
+Teacher 使用 eval/no_grad/冻结参数；教师和学生复用同一份已编码窗口和特征统计。Teacher 与 Student 使用同一输入批次、同一候选位置，避免展开后错配。Student checkpoint 保存可独立推理的参数及训练配置；Feature 投影参数单独记录，推理不加载 Teacher 或投影头。
 
 [训练入口](train.py) 冻结教师、对齐数据并按验证 BCE 选模。[单轮训练](epoch.py) 组织候选和监督信号，调用[蒸馏损失](losses.py) 更新学生模型。[推理计时](benchmark.py) 在选模结束后使用同一个请求比较师生模型。
 

@@ -82,12 +82,12 @@ def test_complete_pipeline(tmp_path, mode, method):
     prepare(data, mode=mode, n_samples=60)
     datasets, manifest = load_data(data)
     result = train(data, tmp_path / 'model', method=method, epochs=3, batch_size=16)
-    assert len(result['test']['losses']) == 3
-    assert torch.isfinite(torch.tensor(result['test']['losses'])).all()
+    assert len(result['validation']['losses']) == 3
+    assert torch.isfinite(torch.tensor(result['validation']['losses'])).all()
     predictions = export(tmp_path / 'model/best.pt', data / 'test.txt', tmp_path / 'predictions.txt')
     assert len(predictions) == len(datasets['test'])
     for row in predictions:
-        for kind, value in zip(manifest['metadata']['task_types'], row['predictions']):
+        for kind, value in zip(manifest['task_types'], row['predictions']):
             assert kind != 'binary' or 0 <= value <= 1
 
 

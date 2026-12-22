@@ -7,13 +7,9 @@ from torch.optim import Optimizer
 from torch.utils.data import DataLoader
 
 from onerec.v1.model import OneRecV1
-from semantic_ids.catalog import Catalog
+from onerec.train import MAX_GRAD_NORM, ntp_loss
 
-from onerec.data.dataset import batch
-from onerec.epoch import ntp_loss
-from onerec.experiment import update
 from .losses import dpo
-from .preferences import CHOSEN, REJECTED
 
 T = TypeVar('T')
 
@@ -31,7 +27,6 @@ def repeated_batches(loader: Iterable[T]) -> Iterator[T]:
 def align_epoch(
     model: OneRecV1,
     reference: OneRecV1,
-    catalog: Catalog,
     loader: DataLoader,
     ntp_loader: DataLoader,
     optimizer: Optimizer,
@@ -42,7 +37,6 @@ def align_epoch(
 
     :param model: 要更新的生成策略，关闭 dropout 后与冻结参考策略比较。
     :param reference: 本轮开始时冻结的策略快照，用于计算参考对数概率。
-    :param catalog: 商品 ID 与消歧后 SID 的映射及配套词表。
     :param loader: 逐批提供同一历史下的偏好列表与落选列表。
     :param ntp_loader: 提供真实曝光列表的监督训练批次。
     :param optimizer: 执行参数更新的优化器。
@@ -58,22 +52,24 @@ def align_epoch(
     pairs = repeated_batches(loader)
     sessions = repeated_batches(ntp_loader)
     for _ in range(steps):
-        rows = next(pairs)
-        targets = batch(catalog, next(sessions), model.config['max_history'])
-        ntp = ntp_loss(model, targets)
-        positive, negative = [batch(catalog, rows, model.config['max_history'], field)
-                              for field in (CHOSEN, REJECTED)]
+        positive, negative = next(pairs)
+        ntp = ntp_loss(model, *next(sessions))
         with torch.no_grad():
             ref_pos = reference.log_probability(*positive)
             ref_neg = reference.log_probability(*negative)
         preference, logits = dpo(model.log_probability(*positive), model.log_probability(*negative),
                                  ref_pos, ref_neg, beta)
         loss = ntp + dpo_weight * preference
-        update(model, optimizer, loss)
+        if not torch.isfinite(loss):
+            raise RuntimeError('会话训练损失非有限')
+        optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), MAX_GRAD_NORM, error_if_nonfinite=True)
+        optimizer.step()
         total += loss.item()
         ntp_total += ntp.item()
         dpo_total += preference.item()
         correct += int((logits > 0).sum())
-        count += len(rows)
+        count += len(logits)
     return dict(loss=total / steps, ntp_loss=ntp_total / steps, dpo_loss=dpo_total / steps,
                 preference_accuracy=correct / count)

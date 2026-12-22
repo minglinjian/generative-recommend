@@ -11,6 +11,11 @@ from tiger.metrics import ranking_metrics
 from tiger.baselines import popular_items
 
 
+def encoded_dataset(examples, catalog, max_history=20):
+    from tiger.data.prepare import encode_target
+    return SequenceDataset([encode_target(catalog, history, item, max_history) for history, item in examples])
+
+
 def test_temporal_split_and_popularity(tmp_path):
     sequences = {7: [10, 20, 30, 40, 50], 8: [20, 10, 60, 70]}
     training, validation, testing = split_sequences(sequences)
@@ -25,15 +30,15 @@ def test_temporal_split_and_popularity(tmp_path):
 
 def test_collation_shift_padding_and_whole_item_truncation():
     catalog = Catalog([10, 20, 30], [[0], [1], [2]], [3])
-    ds = SequenceDataset([([10, 20, 30], 10), ([20], 30)], catalog, max_history=2)
+    ds = encoded_dataset([([10, 20, 30], 10), ([20], 30)], catalog, max_history=2)
     src, decoder, target = collate_examples([ds[0], ds[1]])
     assert src.tolist() == [[4, 6, 5, 6], [4, 6, 0, 0]]
     assert decoder.tolist() == [[1, 3, 6], [1, 5, 6]]
     assert target.tolist() == [[3, 6, 2], [5, 6, 2]]
     with pytest.raises(KeyError, match="999"):
-        SequenceDataset([([999], 10)], catalog)[0]
+        encoded_dataset([([999], 10)], catalog)[0]
     with pytest.raises(KeyError, match="999"):
-        SequenceDataset([([10], 999)], catalog)[0]
+        encoded_dataset([([10], 999)], catalog)[0]
 
 
 @pytest.mark.parametrize('sequences', [{}, {0: [1, 2, 3]}, {0: [1, 2, '3', 4]}])

@@ -30,7 +30,7 @@ python3 -m hstu.ranking.data.prepare \
   --output-dir artifacts/hstu/ranking/data
 ```
 
-检查 `data/train.txt` 的一条请求。候选有几件，`labels` 和 `mask` 就应各有几行。
+检查 `data/train.txt` 中相同 `request_id` 的行。每个候选占一行，包含历史、商品、三项标签和成熟掩码。
 
 ### 2. 训练三目标预测模型，按请求内排序效果选模
 
@@ -43,12 +43,10 @@ python3 -m hstu.ranking.data.prepare \
 python3 -m hstu.ranking.train \
   --train-file artifacts/hstu/ranking/data/train.txt \
   --validation-file artifacts/hstu/ranking/data/validation.txt \
-  --test-file artifacts/hstu/ranking/data/test.txt \
-  --sequences-file artifacts/hstu/ranking/data/sequences.txt \
-  --output-dir artifacts/hstu/ranking/model --max-history 20 --epochs 3
+  --output-dir artifacts/hstu/ranking/model --epochs 3
 ```
 
-在 `model/history.jsonl` 对照逐轮训练损失和验证结果。训练结束时程序重载最佳模型，在 `model/summary.json` 写入测试结果。第 3 步可以独立复查。
+在 `model/history.jsonl` 对照逐轮训练损失和验证结果。`model/summary.json` 记录最佳验证结果。第 3 步单独计算测试指标。
 
 ### 3. 导出单次排序并评估测试集
 
@@ -59,11 +57,10 @@ python3 -m hstu.ranking.export --checkpoint artifacts/hstu/ranking/model/best.pt
   > artifacts/hstu/ranking/output/scores.json
 python3 -m hstu.ranking.evaluate --checkpoint artifacts/hstu/ranking/model/best.pt \
   --test-file artifacts/hstu/ranking/data/test.txt \
-  --sequences-file artifacts/hstu/ranking/data/sequences.txt \
   > artifacts/hstu/ranking/output/evaluation.json
 ```
 
-独立评估默认计算测试集指标，使用 `--split validation` 可改为验证集。只需指定所选切分的路径，省略时从 `--sequences-file` 所在目录按原文件名读取。
+独立评估默认计算测试集指标，使用 `--split validation` 可改为验证集。只需指定所选切分的路径，输入配置从所选样本所在目录读取。
 
 `>` 会覆盖同名 JSON 报告；重复实验时请更换报告或实验目录。
 
@@ -73,7 +70,7 @@ python3 -m hstu.ranking.evaluate --checkpoint artifacts/hstu/ranking/model/best.
 
 真实日志按[共享数据协议](../data/schema.md#导入自己的日志) 导入，准备命令改用对应的四个原始日志文件和新输出目录。排序按曝光请求时间切分，未成熟标签全部掩码，包括已经出现的正反馈。模型训练使用成熟标签的二元交叉熵（BCE）。
 
-`--max-history` 默认 20，按事件数截取严格早于请求的历史；改变它不需重新准备数据，但需训练新模型。`--weights` 依次控制点击/收藏/购买的排序收益权重，不改变训练 BCE；其他参数见 `python3 -m hstu.ranking.train --help`。
+`--max-history` 默认 20，按事件数截取严格早于请求的历史；修改长度时重新准备数据。`--weights` 依次控制点击/收藏/购买的排序收益权重，不改变训练 BCE；其他参数见 `python3 -m hstu.ranking.train --help`。
 
 推理输入是一行 JSON，包含 `timestamp`、`history`、`candidates`，无需标签。格式与已知商品要求见[推理示例](../../examples/hstu/README.md)。输出概率是模型估计，合成结果用于验证流程，不代表真实业务效果。
 

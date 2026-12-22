@@ -23,7 +23,7 @@
 
 ## 从输入到预测
 
-`ranking/data/dataset.py` 负责完整序列与固定请求引用的加载、候选索引展开及按需编码；`hstu/inputs.py` 负责事件编码与批次组装；`hstu/backbone.py` 负责序列表示计算，`ranking/model.py` 的预测头将候选表示转换为三目标 logits。上游提供按时间排列且严格早于请求的历史；`encode_candidate()` 在历史末尾加入候选标记，不能把候选的未来点击/购买行为放进去。空历史用 START token，随后仍追加候选。
+`ranking/data/dataset.py` 负责加载已编码的候选级样本并转为张量；`hstu/inputs.py` 负责事件编码与批次组装；`hstu/backbone.py` 负责序列表示计算，`ranking/model.py` 的预测头将候选表示转换为三目标 logits。上游提供按时间排列且严格早于请求的历史；`encode_candidate()` 在历史末尾加入候选标记，不能把候选的未来点击/购买行为放进去。空历史用 START token，随后仍追加候选。
 
 `collate_examples()` 将不同长度的序列右补 0，并保留 `lengths`。模型取每行 `lengths-1` 的位置作为候选表示，不能取批次最右列，因为那一列可能是 padding。
 

@@ -8,11 +8,9 @@ from common.json_io import read_lines
 from common.validation import integer
 from semantic_ids.catalog import Catalog
 
-from .data.dataset import watched_items
-from .features.schema import split_context
-
 from .cli import ALIGNED, add_beam_width, add_threads, parser_for
-from .experiment import restore
+from .checkpoint import restore
+from .data.dataset import build_sample
 from .generation import Generator
 
 
@@ -50,9 +48,10 @@ def main() -> None:
             integer(event['timestamp'], '曝光时间', 0)
             integer(event['mature_at'], '反馈成熟时间', 1)
         windows = generator.model.config['windows']
-        contexts = [split_context(request['profile'], integer(request['timestamp'], '请求时间', 0),
-                                  events, windows)]
-        args.history = watched_items(events, windows['skip_seconds'])
+        timestamp = integer(request['timestamp'], '请求时间', 0)
+        sample = build_sample(request['profile'], timestamp, events, windows)
+        contexts = [sample['context']]
+        args.history = sample['history']
     choices = generator.recommend([args.history], args.beam_width, args.filter_history, contexts)[0]
     print(json.dumps(dict(history=args.history, recommendations=choices), indent=2, allow_nan=False))
 

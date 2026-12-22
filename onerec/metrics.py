@@ -1,7 +1,8 @@
-"""以有正反馈价值的曝光为相关集合，按逐项奖励计算分级 NDCG。"""
+"""推荐列表指标和按会话数加权的训练统计。"""
 import math
 from collections.abc import Mapping, Sequence
 from statistics import mean
+from typing import Optional, TypedDict
 
 import torch
 from torch import Tensor
@@ -59,3 +60,31 @@ def metrics(
                             complete=float(len(items) == size), diversity=diversity))
     return dict(k=size, sessions=len(rows), coverage=len(covered) / len(features),
                 **{key: mean(r[key] for r in records) for key in records[0]})
+
+
+class EpochMetrics(TypedDict):
+    token_ce: float
+    balance: float
+    usage: list[list[float]]
+
+
+class EpochTotals:
+    """按会话数加权，避免末尾小批次占据与完整批次相同的权重。"""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.ce = self.balance = 0.
+        self.usage: Optional[Tensor] = None
+
+    def add(self, size: int, ce: Tensor, balance: Tensor, shares: list[list[float]]) -> None:
+        self.count += size
+        self.ce += float(ce.detach()) * size
+        self.balance += float(balance.detach()) * size
+        contribution = torch.tensor(shares) * size
+        self.usage = contribution if self.usage is None else self.usage + contribution
+
+    def mean(self) -> EpochMetrics:
+        if self.usage is None:
+            raise ValueError('会话批次不能为空')
+        return dict(token_ce=self.ce / self.count, balance=self.balance / self.count,
+                    usage=(self.usage / self.count).tolist())

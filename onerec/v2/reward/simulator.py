@@ -1,50 +1,47 @@
 """从训练期的成熟反馈启动模拟用户，后续仅加入策略实际展示的视频。"""
 from pathlib import Path
-from typing import cast
 
 import torch
 from torch.nn.functional import normalize
 
-from common.items.dataset import items_from_rows
-from common.json_io import fingerprint, read_lines
-from common.schema import ItemRow
-from onerec.data.dataset import SessionData
-from onerec.data.schema import Event, UserContext, VideoFeedback
-from onerec.features.schema import split_context
+from common.items.dataset import load_items
+from common.json_io import read_lines
+from common.samples import INPUT_CONFIG
+from onerec.data.dataset import build_sample
+from onerec.data.schema import SIMULATOR_FILE, Event, SessionInput, VideoFeedback
 from onerec.data.synthetic import playback, video_durations
 
 from .reward import percentile
 
 
 class Simulator:
-    def __init__(self, data: SessionData, directory: Path, seed: int, dislike_rate: float) -> None:
-        meta = data.metadata
-        if not meta['simulation']:
+    def __init__(self, directory: Path, seed: int, dislike_rate: float) -> None:
+        meta, = read_lines(directory / INPUT_CONFIG)
+        if meta['simulation_seed'] is None:
             raise ValueError('模拟曝光需要使用内置模拟会话准备的数据')
         if not 0 <= dislike_rate <= 1:
             raise ValueError('跳过后给出负反馈的概率须在 [0,1] 内')
-        items = cast(list[ItemRow], read_lines(directory / 'items.txt'))
-        if fingerprint(items) != meta['items']:
-            raise ValueError('商品向量与准备清单不匹配')
-        products = items_from_rows(items)
+        products = load_items(directory / 'items.txt')
         ids = products['item_ids'].tolist()
         self.features = dict(zip(ids, normalize(products['embeddings'])))
-        rng = torch.Generator().manual_seed(meta['simulation']['seed'])
+        rng = torch.Generator().manual_seed(meta['simulation_seed'])
         self.durations = dict(zip(ids, video_durations(len(ids), rng).tolist()))
         self.rng = torch.Generator().manual_seed(seed)
-        self.skip = meta['rules']['skip_seconds']
+        self.skip = meta['windows']['skip_seconds']
         self.dislike_rate = dislike_rate
-        self.data = data
-        cutoff = meta['rules']['cutoffs'][0]
-        self.past = {user: [e for e in events if e['mature_at'] <= cutoff]
-                     for user, events in data.sequences.items()}
+        self.windows = meta['windows']
+        cutoff = meta['train_end']
+        initial = read_lines(directory / SIMULATOR_FILE)
+        self.profiles = {row['profile']['user_id']: row['profile'] for row in initial}
+        self.past = {row['profile']['user_id']: row['events'] for row in initial}
         self.now = {u: cutoff for u in self.past}
         self.users = [user for user in self.past if self.history(user)]
         if not self.users:
             raise ValueError('训练期没有可用于模拟曝光的观看历史')
 
-    def context(self, user: int) -> UserContext:
-        return split_context(self.data.users[user], self.now[user], self.past[user], self.data.windows)
+    def sample(self, user: int, limit: int) -> SessionInput:
+        return build_sample(self.profiles[user], self.now[user], self.past[user], self.windows,
+                            max_history=limit)
 
     def history(self, user: int) -> list[int]:
         return [v['item_id'] for v in self.past[user] if v['watch'] >= self.skip]

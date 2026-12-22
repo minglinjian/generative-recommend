@@ -2,8 +2,10 @@
 import pytest
 import torch
 
-from onerec.data.dataset import batch, encode_lists, sources, watched_items
-from onerec.features.schema import FULL, HISTORY, PROFILE, PROFILE_GROUPS, split_context
+from onerec.data.dataset import (
+    batch, build_sample, collate_user_features, encode_lists, preference_batch,
+)
+from onerec.features.schema import FULL, HISTORY, PROFILE, PROFILE_GROUPS
 from onerec.generation import Generator
 from onerec.v1.model import OneRecV1
 from onerec.v1.reward.model import RewardModel
@@ -27,19 +29,40 @@ def request_data():
 
 def test_exposure_boundary_and_dynamic_profile(request_data):
     _, windows, profile, events = request_data
-    ctx = split_context(profile, events[-1]['mature_at'], events, windows)
+    ctx = build_sample(profile, events[-1]['mature_at'], events, windows)['context']
     assert ctx['short'] == events[-2:]  # 跳过也参与短期建模
     assert ctx['long'] == events[2:4]  # 保留短观看但点赞的早期行为，按有效行为截断
     assert ctx['profile']['city_level'] == 0
-    early = split_context(profile, 40, events[:1], windows)
+    early = build_sample(profile, 40, events[:1], windows)['context']
     assert not early['long']
-    assert early['profile']['register_days'] < split_context(profile, 86400, events, windows)['profile']['register_days']
+    later = build_sample(profile, 86400, events, windows)['context']
+    assert early['profile']['register_days'] < later['profile']['register_days']
     with pytest.raises(ValueError, match='成熟'):
-        split_context(profile, events[-1]['mature_at'] - 1, events, windows)
+        build_sample(profile, events[-1]['mature_at'] - 1, events, windows)
     with pytest.raises(ValueError, match='注册'):
-        split_context(dict(profile, register_timestamp=300), 240, events, windows)
+        build_sample(dict(profile, register_timestamp=300), 240, events, windows)
     with pytest.raises(ValueError, match='类别'):
-        split_context(dict(profile, age_group=100), 240, events, windows)
+        build_sample(dict(profile, age_group=100), 240, events, windows)
+
+
+def test_reward_and_preference_batch_order(request_data):
+    """不同历史长度的请求混合组批后，奖励和两侧列表仍逐行对应。"""
+    catalog, windows, profile, events = request_data
+    rows = []
+    for end, target, reward in [(1, [20, 40], 0.8), (6, [30, 50], 0.3)]:
+        sample = build_sample(profile, end * 40, events[:end], windows)
+        rows.append(dict(**sample, target=target, reward=reward))
+
+    source, codes = encode_lists(catalog, rows, 20)
+    pairs = [dict(history=r['history'], context=r['context'], chosen=r['target'],
+                  rejected=r['target'][::-1]) for r in rows]
+    chosen, rejected = preference_batch(catalog, pairs, 20)
+    for side, expected in [(chosen, codes), (rejected, codes.flip(1))]:
+        features, inputs, targets = side
+        torch.testing.assert_close(features.history, source.history)
+        width = codes.size(-1)
+        torch.testing.assert_close(inputs[:, 1:width + 1], expected[:, 0])
+        torch.testing.assert_close(targets[:, -width:], expected[:, 1])
 
 
 @pytest.mark.parametrize('family', [OneRecV1, OneRecV2])
@@ -50,10 +73,11 @@ def test_context_mask_gradients_and_replay(request_data, family):
                   session_size=2, windows=windows, feature_mode=FULL, user_ids=[81])
     model = family(**config).eval()
     reward = RewardModel(**config).eval()
-    histories = [watched_items(events[:1], 3), watched_items(events, 3)]
-    contexts = [split_context(dict(profile, user_id=99), 40, events[:1], windows),
-                split_context(profile, 240, events, windows)]
-    rows = [dict(history=h, context=c, target=[20, 40]) for h, c in zip(histories, contexts)]
+    requests = [build_sample(dict(profile, user_id=99), 40, events[:1], windows),
+                build_sample(profile, 240, events, windows)]
+    histories = [r['history'] for r in requests]
+    contexts = [r['context'] for r in requests]
+    rows = [dict(**r, target=[20, 40]) for r in requests]
     inputs = batch(catalog, rows, 20)
     _, mask = model.encode(inputs[0])
     assert (~mask).sum(1).tolist() == [len(PROFILE_GROUPS) + 1, len(PROFILE_GROUPS) + 4]
@@ -84,12 +108,13 @@ def test_feature_modes_do_not_mix_channels(request_data, mode):
     catalog, windows, profile, events = request_data
     model = OneRecV1(vocab_size=catalog.vocabulary.size, sid_length=len(catalog.sizes),
                    session_size=2, windows=windows, feature_mode=mode).eval()
-    original = split_context(profile, 240, events, windows)
-    changed_profile = split_context(dict(profile, age_group=3), 240, events, windows)
-    changed_action = split_context(profile, 240, [*events[:-1], dict(events[-1], liked=True)], windows)
-    def features(context):
-        history = watched_items(events, windows['skip_seconds'])
-        return model.context(sources(catalog, [history], 20, [context]))[0]
+    original = build_sample(profile, 240, events, windows)
+    changed_profile = build_sample(dict(profile, age_group=3), 240, events, windows)
+    changed_action = build_sample(profile, 240, [*events[:-1], dict(events[-1], liked=True)], windows)
+
+    def features(request):
+        source = collate_user_features(catalog, [request['history']], 20, [request['context']])
+        return model.context(source)[0]
 
     # 三次使用相同批大小和行位置，避免不同矩阵内核的舍入差异。
     initial = features(original)
@@ -100,7 +125,7 @@ def test_feature_modes_do_not_mix_channels(request_data, mode):
 def test_imported_profile_and_future_exclusion(tmp_path, request_data):
     from common.json_io import read_lines, write_lines
     from common.samples import Split
-    from onerec.data.dataset import SessionData
+    from onerec.data.dataset import load_sessions, reward_batch
     from onerec.data.prepare import prepare
     from onerec.features.schema import USERS_FILE
 
@@ -116,20 +141,27 @@ def test_imported_profile_and_future_exclusion(tmp_path, request_data):
     write_lines(tmp_path / 'profiles.txt', [profile])
     directory = tmp_path / 'data'
     prepare(directory, tmp_path / 'catalog.json', tmp_path / 'items.txt', source=tmp_path / 'events.txt',
-            profiles=tmp_path / 'profiles.txt', session_size=1, cutoffs=[160, 200, 240], **windows)
-    inputs = dict(sequences_file=directory / 'sequences.txt', catalog_file=directory / 'catalog.json',
-                  train_file=directory / f'{Split.TRAIN}.txt')
-    data = SessionData(**inputs)
-    examples = data.examples(Split.TRAIN, 1)
+            profiles=tmp_path / 'profiles.txt', session_size=1, min_reward=0, cutoffs=[160, 200, 240], **windows)
+    train_file = directory / 'requests_train.txt'
+    examples = load_sessions(train_file)
     first = examples[0]
+    assert first['history'] == [events[0]['item_id']]
+    assert first['target'] == [events[1]['item_id']]
     assert first['context']['short'] == events[:1]
-    assert first['context']['profile']['age_group'] == profile['age_group']
-    # 更改目标及更晚反馈，不能影响请求时的活跃度、历史或长短期输入。
-    for event in data.sequences[profile['user_id']][first['history_end']:]:
-        event.update(watch=0, liked=False)
-    assert examples[0] == first
+    _, _, rewards = reward_batch(read_lines(directory / 'reward_train.txt'))
+    torch.testing.assert_close(rewards, torch.tensor([r['reward'] for r in examples]))
+    # 画像缺失城市等级，注册不足一天，请求前有一次有效观看。
+    assert first['context']['profile'] == dict(
+        age_group=2, gender=1, city_level=0, device_type=2, register_days=1, activity_level=2,
+    )
+    source, _, _ = batch(catalog, [first], 1)
+    assert source.profile.tolist() == [[2, 1, 0, 2, 1, 2]]
+    # 同一请求离线带标签、线上只给历史，两侧输入必须一致。
+    request = build_sample(profile, first['timestamp'], events[:first['history_end']], windows, max_history=1)
+    assert request == dict(history=first['history'], context=first['context'])
+    assert read_lines(directory / f'{Split.TRAIN}.txt')[0]['profile'] == source.profile[0].tolist()
     assert read_lines(directory / 'request.txt')[0]['events'] == events[:-1]
-    with (directory / USERS_FILE).open('a') as f:
-        f.write('{"user_id": 17}\n')
-    with pytest.raises(ValueError, match='画像'):
-        SessionData(**inputs)
+    # 训练无需回查用户或会话日志。
+    (directory / USERS_FILE).unlink()
+    (directory / 'sessions.txt').unlink()
+    assert load_sessions(train_file)[0] == first

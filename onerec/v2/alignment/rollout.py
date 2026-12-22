@@ -6,7 +6,7 @@ from pathlib import Path
 import torch
 from torch import Tensor
 
-from onerec.cli import V2_SFT
+from onerec.cli import DATA, V2_SFT
 from onerec.generation import Generator
 
 from ..reward.simulator import Simulator
@@ -15,6 +15,7 @@ from .policy import Exposure, sample
 
 
 def add_exposure_options(parser: ArgumentParser) -> None:
+    parser.add_argument('--simulation-dir', type=Path, default=DATA, help='模拟用户初始状态、商品向量和模拟配置所在目录')
     parser.add_argument('--checkpoint', type=Path, default=V2_SFT, help='V2 监督权重')
     parser.add_argument('--dislike-rate', type=float, default=0.3, help='未点赞且快速跳过时的点踩概率')
 
@@ -25,8 +26,9 @@ def rollout(
     """先保存曝光前的上下文，反馈只能影响后续请求。"""
     limit = generator.model.config['max_history']
     records: list[dict[str, object]] = []
-    histories = [simulator.history(u)[-limit:] for u in users]
-    contexts = [simulator.context(u) for u in users]
+    requests = [simulator.sample(user, limit) for user in users]
+    histories = [row['history'] for row in requests]
+    contexts = [row['context'] for row in requests]
     exposure = sample(generator, histories, contexts)
     feedback = [simulator.expose(u, items) for u, items in zip(users, exposure.items)]
     scores = torch.tensor([f[1] for f in feedback])

@@ -47,15 +47,32 @@ def prepared(tmp_path):
     for name, rows in [('items', items), ('requests', requests), ('feedback', feedback), ('meta', [meta])]:
         write_lines(source / f'{name}.txt', rows)
     directory = tmp_path / 'data'
-    prepare(source, directory, window_seconds=100)
+    prepare(source, directory, window_seconds=100, max_history=4)
     return directory
 
 
+def first_request(prepared, split):
+    # 独立从原始日志构造推理请求，验证单请求与离线窗口一致。
+    from hstu.data.events import EventLog
+    from mtgr.data.prepare import target_features
+    source = prepared.parent / 'source'
+    log = EventLog.load(source)
+    row = log.references(split)[0]
+    history = log.histories[row['user_id']][:row['history_end']]
+    prices = {r['item_id']: r['price'] for r in read_lines(source / 'items.txt')}
+    start = row['timestamp'] // 100 * 100
+    return dict(row, history=history, window_start=start,
+                profile=[math.log1p(sum(e['timestamp'] < start and e['action'] == a for e in history))
+                         for a in ACTIONS],
+                features=[target_features(history, item, row['timestamp'], prices[item])
+                          for item in row['candidates']])
+
+
 def test_reject_hidden_feedback_before_training(prepared):
-    """即使已观察到正反馈，观察期未结束时也不能把它作为训练标签。"""
-    datasets, _, _ = load_data(prepared)
-    # 末次曝光的购买反馈已到达，但购买观察期尚未结束。
-    request = datasets[Split.TEST].windows[-1][0]
+    tokens = read_lines(prepared / 'test.txt')[-1]['tokens']
+    targets = [t for t in tokens if t['groups'] == TokenGroup.TARGET]
+    request = dict(candidates=[t['external_items'] for t in targets],
+                   mask=[t['mask'] for t in targets], labels=[t['labels'] for t in targets])
     purchase = ACTIONS.index('purchase')
     assert not request['mask'][1][purchase]
     request['labels'][1][purchase] = 1
@@ -64,7 +81,7 @@ def test_reject_hidden_feedback_before_training(prepared):
 
 
 def model_batch(prepared):
-    datasets, index, _ = load_data(prepared, max_history=4)
+    datasets, index, _ = load_data(prepared)
     model = MTGRRanker(len(index.item_ids), fit_features(datasets['train']), max_history=4,
                        d_model=8, nhead=2, num_layers=3, dropout=0)
     return model.eval(), collate_windows([datasets['train'][0], datasets['train'][1]])
@@ -151,12 +168,13 @@ def test_padding_and_batch_independence(prepared):
 
 
 def test_time_features_grouping_and_mature_labels(prepared):
-    datasets, _, manifest = load_data(prepared, max_history=2)
-    first = datasets['train'].windows[0]
-    assert len(first) == 2
-    assert first[0]['profile'] == first[1]['profile'] == [0., 0., 0.]
-    assert first[0]['features'][0][2:4] == [0., 0.]
-    assert first[1]['features'][0][2:4] == pytest.approx([math.log(2), math.log(2)])
+    datasets, _, manifest = load_data(prepared)
+    first = datasets['train'].windows[0]['tokens']
+    targets = [t for t in first if t['groups'] == TokenGroup.TARGET]
+    assert len({t['request_ids'] for t in targets}) == 2
+    assert [t['numerics'][0] for t in first if t['groups'] == TokenGroup.PROFILE] == [0., 0., 0.]
+    assert targets[0]['numerics'][2:4] == [0., 0.]
+    assert targets[3]['numerics'][2:4] == pytest.approx([math.log(2), math.log(2)])
     row = datasets['train'][0]
     assert row['groups'].eq(TokenGroup.TARGET).sum() == 6
     assert row['groups'].eq(3).sum() > 0
@@ -164,10 +182,11 @@ def test_time_features_grouping_and_mature_labels(prepared):
     # 测试尾部购买虽已发生，但窗口未成熟，仍必须排除正例。
     tail = datasets['test'][-1]
     assert not tail['mask'][tail['groups'] == TokenGroup.TARGET, 2].any()
-    assert manifest['metadata']['window_seconds'] == 100
-    short, _, _ = load_data(prepared, max_history=1)
+    assert manifest['max_history'] == 4
+    prepare(prepared.parent / 'source', prepared.parent / 'short', window_seconds=100, max_history=1)
+    short, _, _ = load_data(prepared.parent / 'short')
     assert short['train'][1]['groups'].eq(2).sum() == 1
-    assert datasets['train'][1]['groups'].eq(2).sum() == 2
+    assert datasets['train'][1]['groups'].eq(2).sum() == 4
     limited, _, _ = load_data(prepared, max_tokens=4)
     with pytest.raises(ValueError, match='max_tokens'):
         limited['train'][0]
@@ -177,7 +196,7 @@ def test_training_only_features_and_unknown_category(prepared):
     datasets, index, _ = load_data(prepared)
     state = fit_features(datasets['train'])
     untouched = copy.deepcopy(state)
-    datasets['validation'].windows[0][0]['features'][0][0] = 1e6
+    datasets['validation'].windows[0]['tokens'][-1]['numerics'][0] = 1e6
     assert fit_features(datasets['train']) == untouched
     model = MTGRRanker(len(index.item_ids), state, d_model=8, nhead=2, num_layers=1, dropout=0)
     batch = collate_windows([datasets['train'][0]])
@@ -193,23 +212,28 @@ def test_masked_task_gradients():
     assert logits.grad[mask].ne(0).all()
 
 
-def test_training_reload_evaluation_export_cli(prepared, tmp_path):
+def test_training_reload_evaluation_export_cli(prepared, tmp_path, monkeypatch):
     output = tmp_path / 'model'
-    result = train(prepared, output, epochs=2, batch_size=2, max_history=4,
-                   d_model=8, nhead=2, num_layers=2, dropout=0)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('训练期间不得重新聚合用户窗口')
+
+    with monkeypatch.context() as patch:
+        patch.setattr('mtgr.data.windows.WindowBuilder.build', forbidden)
+        result = train(prepared, output, epochs=2, batch_size=2,
+                       d_model=8, nhead=2, num_layers=2, dropout=0)
     model, state = load_ranker(output / 'best.pt')
-    datasets, _, _ = load_data(prepared, max_history=4)
-    assert evaluate_model(model, datasets['test'], state['baseline'], batch_size=1)['loss'] == pytest.approx(result['test']['loss'], abs=1e-6)
-    assert result['test']['model']['request_count'] == 4
+    datasets, _, _ = load_data(prepared)
+    testing = evaluate_model(model, datasets['test'], state['baseline'], batch_size=1)
+    assert 'test' not in result
+    assert testing['model']['request_count'] == 4
     assert 1 <= result['best_epoch'] <= 2
-    reference = datasets['test'].windows[0][0]
-    history = datasets['test'].sequences[reference['user_id']][:reference['history_end']]
-    request = dict(reference, history=history)
+    request = first_request(prepared, Split.TEST)
     request_file = tmp_path / 'request.txt'
     write_lines(request_file, [request])
     scores = rank_request(model, state, request)
     # 推理不重新计算训练样本指纹，也不依赖评估基线。
-    inference_state = dict(model_config=state['model_config'], data_manifest=state['data_manifest'])
+    inference_state = dict(model_config=state['model_config'], input_config=state['input_config'])
     assert rank_request(model, inference_state, request) == scores
     assert {row['item_id'] for row in scores} == {10, 20, 30}
     assert all(0 <= row['score'] <= 1 for row in scores)
@@ -217,9 +241,8 @@ def test_training_reload_evaluation_export_cli(prepared, tmp_path):
                              '--request', str(request_file)], capture_output=True, text=True, check=True)
     assert json.loads(export.stdout) == scores
     evaluation = subprocess.run([sys.executable, '-m', 'mtgr.evaluate', '--checkpoint', str(output / 'best.pt'),
-                                 '--test-file', str(prepared / 'test.txt'),
-                                 '--sequences-file', str(prepared / 'sequences.txt')], capture_output=True, text=True, check=True)
-    assert json.loads(evaluation.stdout)['loss'] == pytest.approx(result['test']['loss'], abs=1e-6)
+                                 '--test-file', str(prepared / 'test.txt')], capture_output=True, text=True, check=True)
+    assert json.loads(evaluation.stdout)['loss'] == pytest.approx(testing['loss'], abs=1e-6)
     with pytest.raises(ValueError, match='非空'):
         train(prepared, output, epochs=1, d_model=8, nhead=2)
     oversized = copy.deepcopy(request)
@@ -227,7 +250,7 @@ def test_training_reload_evaluation_export_cli(prepared, tmp_path):
     with pytest.raises(ValueError, match='float32'):
         validate_request_features(oversized)
     mismatched = copy.deepcopy(state)
-    mismatched['data_manifest']['metadata']['item_ids'][-1] += 1
+    mismatched['input_config']['item_ids'][-1] += 1
     torch.save(mismatched, tmp_path / 'mismatched.pt')
     with pytest.raises(ValueError, match='商品'):
         load_ranker(tmp_path / 'mismatched.pt')
@@ -242,10 +265,11 @@ def test_synthetic_pipeline_and_fingerprint(tmp_path):
     generate(source, n_users=2, n_items=8, days=40)
     prepare(source, data)
     datasets, _, _ = load_data(data)
-    assert any(len(window) > 1 for window in datasets['train'].windows)
+    assert any(len({t['request_ids'] for t in w['tokens'] if t['groups'] == TokenGroup.TARGET}) > 1
+               for w in datasets['train'].windows)
     assert fit_features(datasets['train'])['categories']
     rows = read_lines(data / 'train.txt')
-    rows[0]['features'][0][0] += .1
+    rows[0]['tokens'][-1]['numerics'][0] += .1
     (data / 'train.txt').write_text('\n'.join(json.dumps(row) for row in rows) + '\n')
     with pytest.raises(ValueError, match='指纹'):
         check_samples(data)
@@ -264,10 +288,9 @@ def test_aggregated_and_single_request_scores_match(prepared):
     keep[target] = True
     reduced = model(**{key: value[:, keep] for key, value in inputs.items()})
     torch.testing.assert_close(reduced[0, -1], original[0, target], atol=1e-6, rtol=1e-5)
-    datasets, _, manifest = load_data(prepared, max_history=4)
-    request = datasets['train'].windows[0][0]
-    request = dict(request, history=datasets['train'].sequences[request['user_id']][:request['history_end']])
-    state = dict(data_manifest=manifest, model_config=model.config)
+    datasets, _, manifest = load_data(prepared)
+    request = first_request(prepared, Split.TRAIN)
+    state = dict(input_config=manifest, model_config=model.config)
     single = collate_windows([request_dataset(request, state)[0]])
     actual = model(**{key: single[key] for key in MODEL_INPUTS})[single['groups'] == TokenGroup.TARGET]
     first_targets = torch.where(inputs['groups'][0] == TokenGroup.TARGET)[0][:len(request['candidates'])]

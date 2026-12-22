@@ -5,7 +5,6 @@ import pytest
 
 from hstu.data.events import EventLog, ItemIndex
 from common.json_io import write_lines
-from hstu.ranking.data.dataset import RankingDataset
 from hstu.inputs import collate_examples
 from hstu.data.synthetic import generate
 
@@ -54,7 +53,10 @@ def test_empty_history_sparse_ids_and_padding(tmp_path):
     assert log.index.encode(10) == 1
     assert log.index.encode(90) == 2
     assert log.index.fingerprint == ItemIndex([90, 10]).fingerprint
-    dataset = RankingDataset(log.examples('train', 3), log.index, 3)
+    from hstu.ranking.data.prepare import prepare
+    from hstu.ranking.data.dataset import load_data
+    prepare(tmp_path, tmp_path / 'prepared', max_history=3)
+    dataset = load_data(tmp_path / 'prepared')[0]['train']
     batch = collate_examples([dataset[0], dataset[2]])
     assert batch['lengths'].tolist() == [2, 4]  # 起始 token + 候选；三条历史 + 候选
     assert batch['item_ids'][0].tolist() == [0, 1, 0, 0]

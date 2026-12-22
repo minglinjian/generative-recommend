@@ -24,3 +24,23 @@ def evaluate(model: RQVAE, x: Tensor, batch_size: int = 256) -> dict[str, float]
             for name, loss in losses.items():
                 totals[name] += float(loss) * len(batch)
         return {name: value / len(x) for name, value in totals.items()}
+
+
+def main() -> None:
+    import json
+    from pathlib import Path
+    from common.cli import parser_for
+
+    parser = parser_for('使用保存的权重独立评估留出样本')
+    parser.add_argument('--checkpoint', type=Path, required=True, help='模型权重')
+    parser.add_argument('--test-file', type=Path, required=True, help='测试样本')
+    args = parser.parse_args()
+    from common.items.dataset import load_items
+    from .export import load_model
+    model, _ = load_model(args.checkpoint)
+    result = evaluate(model, load_items(args.test_file)['embeddings'])
+    print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
+
+
+if __name__ == '__main__':
+    main()

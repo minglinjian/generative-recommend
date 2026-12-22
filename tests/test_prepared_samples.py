@@ -21,13 +21,15 @@ def test_quantization_txt_roundtrip_and_three_way_split(tmp_path):
     prepare_items(tmp_path/'a', n_items=100, input_dim=8)
     prepare_items(tmp_path/'b', n_items=100, input_dim=8)
     parts, manifest = load_prepared_items(tmp_path/'a')
-    assert manifest['counts'] == dict(train=80, validation=10, test=10)
+    assert {s: len(rows['item_ids']) for s, rows in parts.items()} == dict(train=80, validation=10, test=10)
     ids = [i for part in parts.values() for i in part['item_ids'].tolist()]
     assert sorted(ids) == list(range(100))
     source = {r['item_id']: r['embedding'] for r in read_lines(tmp_path/'a/items.txt')}
     for split, part in parts.items():
         assert (tmp_path/'a'/f'{split}.txt').read_bytes() == (tmp_path/'b'/f'{split}.txt').read_bytes()
-        torch.testing.assert_close(part['embeddings'], torch.tensor([source[i] for i in part['item_ids'].tolist()]))
+        raw = torch.tensor([source[i] for i in part['item_ids'].tolist()])
+        expected = (raw - torch.tensor(manifest['mean'])) / torch.tensor(manifest['std'])
+        torch.testing.assert_close(part['embeddings'], expected)
     with pytest.raises(ValueError, match='非空'):
         prepare_items(tmp_path/'a', n_items=100)
     with pytest.raises(ValueError, match='任务'):
@@ -69,26 +71,26 @@ def test_recall_strict_click_boundary_and_same_second(tmp_path):
                                     for i, t in enumerate([10, 49, 79])])
     write_lines(raw/'feedback.txt', [dict(request_id=i, item_id=item, action='click', timestamp=t)
                                     for i, item, t in [(0, 10, 11), (0, 20, 11), (1, 10, 50), (2, 20, 80)]])
-    prepare_recall(raw, tmp_path/'samples')
+    prepare_recall(raw, tmp_path/'samples', max_history=3)
     splits, _ = load_samples(tmp_path/'samples', 'hstu_retrieval')
     assert [r['timestamp'] for r in splits['train']] == [11, 11]
     assert splits['validation'][0]['timestamp'] == 50
     assert splits['test'][0]['timestamp'] == 80
-    encoded, _, _ = load_recall(tmp_path/'samples', max_history=3)
+    encoded, _, _ = load_recall(tmp_path/'samples')
     splits = {s: ds.examples for s, ds in encoded.items()}
-    assert splits['train'][0]['history'] == splits['train'][1]['history']
+    assert splits['train'][0]['timestamps'] == splits['train'][1]['timestamps']
     for rows in splits.values():
         for row in rows:
-            assert len(row['history']) <= 3
-            assert all(e['timestamp'] < row['timestamp'] for e in row['history'])
+            assert len(row['timestamps']) <= 3
+            assert all(e < row['timestamp'] for e in row['timestamps'])
     assert encoded['train'][0]['target'] == 0
     assert encoded['train'][1]['target'] == 1
 
 
 def test_hstu_training_requires_only_prepared_files(tmp_path, monkeypatch):
     generate(tmp_path/'raw', n_users=4, n_items=12, days=60, candidates=3)
-    prepare_rank(tmp_path/'raw', tmp_path/'rank')
-    prepare_recall(tmp_path/'raw', tmp_path/'recall')
+    prepare_rank(tmp_path/'raw', tmp_path/'rank', max_history=8)
+    prepare_recall(tmp_path/'raw', tmp_path/'recall', max_history=8)
 
     def forbidden(*args, **kwargs):
         raise AssertionError('训练阶段不得读取原始日志或重新切分')
@@ -96,11 +98,11 @@ def test_hstu_training_requires_only_prepared_files(tmp_path, monkeypatch):
     monkeypatch.setattr(EventLog, 'load', forbidden)
     monkeypatch.setattr(EventLog, 'examples', forbidden)
     for trainer, name in [(train_rank, 'rank'), (train_recall, 'recall')]:
-        summary = trainer(tmp_path/name, tmp_path/(name+'-run'), epochs=1, max_history=8, d_model=8, num_layers=1)
+        summary = trainer(tmp_path/name, tmp_path/(name+'-run'), epochs=1, d_model=8, num_layers=1)
         assert summary['best_epoch'] == 1
         state = torch.load(tmp_path/(name+'-run')/'best.pt', weights_only=True)
         assert state['model_config']['max_history'] == state['training_config']['max_history'] == 8
-        assert 'max_history' not in state['data_manifest']['metadata']
+        assert 'data_manifest' not in state
 
 
 def test_ranking_prepared_labels_match_candidates():

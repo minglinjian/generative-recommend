@@ -1,4 +1,4 @@
-"""固定曝光归属与特征时点；原始事件完整保存一次，训练时再截取历史。"""
+"""按曝光时点计算特征，分切分保存完整用户窗口。"""
 import bisect
 import math
 from collections.abc import Sequence
@@ -9,15 +9,20 @@ import torch
 
 from common.cli import MTGR, parser_for
 from common.json_io import fingerprint, read_lines
-from common.samples import Split
+from common.samples import Split, save_samples
 from common.schema import FilePath, Manifest
-from common.sequences import save_sequence_samples
+from common.sequences import DEFAULT_HISTORY, STORAGE, add_history_limit
 from common.validation import integer
 from hstu.data.checks import validate_references
 from hstu.data.cli import add_event_files
 from hstu.data.events import EventLog
 from hstu.data.schema import Event
+from .windows import WindowBuilder
+from .dataset import WindowDataset
+from mtgr.features import fit_features
+from mtgr.evaluate import fit_baseline
 from mtgr.schema import (
+    TASK,
     FeatureSchema,
     NumericFeatures,
     Product,
@@ -92,6 +97,7 @@ def prepare(
     requests: Optional[FilePath] = None,
     feedback: Optional[FilePath] = None,
     meta_file: Optional[FilePath] = None,
+    max_history: int = DEFAULT_HISTORY,
 ) -> Manifest:
     """导入 HSTU 兼容日志；items 额外需要 category/price，按 UTC 窗口聚合。
 
@@ -99,6 +105,7 @@ def prepare(
     静态用户统计只使用窗口起点前事件，变化中的信息由实时 Token 提供。
 
     :param source_dir: 原始曝光日志目录，逐项提供文件路径时可省略。
+    :param max_history: 每个窗口保存的静态历史上限。
     :param output_dir: 写入本次产物的目录，须不存在或为空。
     :param window_seconds: 可选，按用户聚合请求的固定时间窗口长度，单位为秒。
     :param items: 可选，商品文件路径。
@@ -130,16 +137,26 @@ def prepare(
             validate_request_features(row)
         splits[split] = references
     validate_references(splits, log, retrieval=False)
-    return save_sequence_samples(output_dir, 'mtgr', splits, log.histories,
-                                 dict(event_meta=log.meta, item_ids=log.index.item_ids, items=products,
-                                      source_fingerprint=log.fingerprint, window_seconds=window_seconds,
-                                      feature_version=FeatureSchema.VERSION, item_fingerprint=fingerprint(products)))
+    windows = {split: WindowBuilder(rows, log.histories, log.index, products, max_history).build()
+               for split, rows in splits.items()}
+    training = WindowDataset(windows[Split.TRAIN])
+    config = dict(item_ids=log.index.item_ids, items=products, max_history=max_history,
+                  window_seconds=window_seconds, feature_version=FeatureSchema.VERSION,
+                  item_fingerprint=fingerprint(products), feature_state=fit_features(training),
+                  baseline=fit_baseline(training))
+    return save_samples(output_dir, TASK, windows,
+                        dict(storage=STORAGE, max_history=max_history, event_meta=log.meta,
+                             item_ids=log.index.item_ids, items=products,
+                             source_fingerprint=log.fingerprint, window_seconds=window_seconds,
+                             feature_version=FeatureSchema.VERSION, item_fingerprint=fingerprint(products)),
+                        input_config=config)
 
 
 def main() -> None:
     """解析命令行选项，准备 MTGR 用户窗口数据和曝光时点特征。"""
     parser = parser_for('准备 MTGR 用户窗口数据和曝光时点特征')
     add_event_files(parser, MTGR / 'events')
+    add_history_limit(parser)
     parser.add_argument('--output-dir', required=True, help='新建或空的输出目录')
     parser.add_argument('--window-seconds', type=int, default=DAY, help='聚合用户请求的窗口长度（秒）')
     prepare(source_dir=None, **vars(parser.parse_args()))

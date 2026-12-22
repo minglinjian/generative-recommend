@@ -1,11 +1,11 @@
-"""完整序列复用、动态窗口、时间隔离、调试导出与固定模型评估。"""
+"""离线样本、历史上限、时间隔离与按需张量编码。"""
 
 import pytest
 
 from common.sample_checks import check_samples
 from common.json_io import read_lines, write_lines
-from common.sequences import build_sample, export_samples, slice_history, load_sequence_samples
-from common.samples import Split, save_samples
+from common.sequences import build_sample, slice_history
+from common.samples import Split
 from hstu.data.checks import validate_references
 from hstu.data.events import EventLog
 from hstu.retrieval.data.prepare import click_references
@@ -19,27 +19,18 @@ from tiger.data.prepare import prepare as prepare_tiger
 from tiger.data.dataset import load_data as load_tiger
 
 
-def test_tiger_windows_share_fixed_targets_and_export(tmp_path):
+def test_tiger_windows_are_encoded_during_preparation(tmp_path):
     catalog = Catalog([10, 20, 30, 40, 50], [[i] for i in range(5)], [5])
     catalog.save(tmp_path / 'catalog.json')
     save_sequences(tmp_path / 'users.json', {7: [10, 20, 30, 40, 50, 10]})
-    prepare_tiger(tmp_path / 'data', tmp_path / 'catalog.json', sequences_path=tmp_path / 'users.json')
-    short, _, manifest = load_tiger(tmp_path / 'data', max_history=2)
-    long, _, same_manifest = load_tiger(tmp_path / 'data', max_history=4)
-    assert manifest == same_manifest and 'max_history' not in manifest['metadata']
-    assert read_lines(tmp_path / 'data/sequences.txt') == [dict(user_id=7, sequence=[10, 20, 30, 40, 50, 10])]
-    assert short['test'][0] == ([40, 50], 10)
-    assert long['test'][0] == ([20, 30, 40, 50], 10)
-    assert long['validation'][0] == ([10, 20, 30, 40], 50)
-    for split in short:
-        references = read_lines(tmp_path / 'data' / f'{split}.txt')
-        assert all('history' not in row for row in references)
-        assert short[split].examples.references == long[split].examples.references
-        assert short[split].examples.sequences is short['train'].examples.sequences
-    assert export_samples(long['test'].examples, tmp_path / 'debug.txt') == 1
-    assert read_lines(tmp_path / 'debug.txt')[0]['history'] == [20, 30, 40, 50]
-    with pytest.raises(FileExistsError):
-        export_samples(long['test'].examples, tmp_path / 'debug.txt')
+    for limit in (2, 4):
+        data = tmp_path / str(limit)
+        prepare_tiger(data, tmp_path / 'catalog.json', sequences_path=tmp_path / 'users.json', max_history=limit)
+        samples, _, config = load_tiger(data)
+        assert config['max_history'] == limit
+        assert samples[Split.TEST][0]['source'] == list(catalog.encode_history([10, 20, 30, 40, 50], limit))
+        assert samples[Split.TEST][0]['target'] == 10
+        assert samples[Split.VALIDATION][0]['target'] == 50
 
 
 def event_data(path):
@@ -57,32 +48,36 @@ def event_data(path):
 
 
 @pytest.mark.parametrize('prepare,load', [(prepare_rank, load_rank), (prepare_recall, load_recall)])
-def test_hstu_dynamic_history_and_fixed_time_boundaries(tmp_path, prepare, load):
+def test_hstu_prepared_history_and_fixed_time_boundaries(tmp_path, prepare, load):
     event_data(tmp_path / 'raw')
-    prepare(tmp_path / 'raw', tmp_path / 'data')
-    short, _, manifest = load(tmp_path / 'data', max_history=1)
-    long, _, other = load(tmp_path / 'data', max_history=100)
-    assert manifest == other and 'max_history' not in manifest['metadata']
-    assert len(read_lines(tmp_path / 'data/sequences.txt')) == 1
-    for split in short:
-        assert short[split].examples.references == long[split].examples.references
-        assert long[split].examples.sequences is long['train'].examples.sequences
-        for a, b in zip(short[split].examples, long[split].examples):
-            assert a['history'] == b['history'][-1:]
-            assert all(e['timestamp'] < b['timestamp'] for e in b['history'])
-        assert all('history' not in row for row in read_lines(tmp_path / 'data' / f'{split}.txt'))
-    assert long['train'].examples[0]['history'] == []
-    export_samples(long['test'].examples, tmp_path / 'debug.txt', limit=1)
-    assert read_lines(tmp_path / 'debug.txt') == long['test'].examples[:1]
+    prepare(tmp_path / 'raw', tmp_path / 'data', max_history=4)
+    datasets, _, config = load(tmp_path / 'data')
+    assert config['max_history'] == 4
+    for split in Split.ALL:
+        rows = read_lines(tmp_path / 'data' / f'{split}.txt')
+        assert len(datasets[split]) == len(rows)
+        for row, sample in zip(rows, datasets[split]):
+            assert 'history' not in row
+            for field in ('item_ids', 'actions', 'timestamps'):
+                assert sample[field].tolist() == row[field]
+            if load is load_recall:
+                assert len(row['timestamps']) <= 4
+                assert all(t < row['timestamp'] for t, item in zip(row['timestamps'], row['item_ids']) if item)
+            else:
+                assert len(row['timestamps']) <= 5
+                assert all(t < row['timestamps'][-1] for t, item in
+                           zip(row['timestamps'][:-1], row['item_ids']) if item)
     if load is load_recall:
-        # 同秒点击对应同一历史边界，观察结束时刻仍可作为测试目标。
-        examples = long['train'].examples
-        assert examples[1]['history'] == examples[2]['history']
-        assert long['test'].examples[-1]['timestamp'] == 100
-        assert long['validation'].examples[0]['timestamp'] == 50
+        examples = datasets[Split.TRAIN].examples
+        assert examples[0]['item_ids'] == [0]
+        assert examples[1]['item_ids'] == examples[2]['item_ids']
+        assert datasets[Split.TEST].examples[-1]['timestamp'] == 100
+        assert datasets[Split.VALIDATION].examples[0]['timestamp'] == 50
     else:
-        assert short['test'].rows[0]['labels'].tolist() == long['test'].rows[0]['labels'].tolist()
-        assert short['test'][0]['item_ids'].numel() < long['test'][0]['item_ids'].numel()
+        rows = datasets[Split.TRAIN].rows
+        assert rows[0]['item_ids'][:-1] == rows[1]['item_ids'][:-1] == [0]
+        assert [r['item_id'] for r in rows[:2]] == [10, 20]
+        assert rows[0]['request_id'] == rows[1]['request_id']
 
 
 @pytest.mark.parametrize('length', [0, -1, True, 1.5])
@@ -91,12 +86,15 @@ def test_invalid_history_lengths(length):
         slice_history([10, 20], 1, length)
 
 
-def test_sequence_and_target_tampering_are_rejected(tmp_path):
+def test_history_and_target_tampering_are_rejected(tmp_path):
     event_data(tmp_path / 'raw')
-    prepare_recall(tmp_path / 'raw', tmp_path / 'data')
-    sequence_path = tmp_path / 'data/sequences.txt'
+    prepare_recall(tmp_path / 'raw', tmp_path / 'data', max_history=2)
+    sequence_path = tmp_path / 'data/test.txt'
     original = sequence_path.read_text()
-    sequence_path.write_text(original.replace('"item_id": 10', '"item_id": 20', 1))
+    rows = read_lines(sequence_path)
+    rows[0]['target'] = 1 - rows[0]['target']
+    sequence_path.unlink()
+    write_lines(sequence_path, rows)
     with pytest.raises(ValueError, match='指纹'):
         check_samples(tmp_path / 'data')
     sequence_path.write_text(original)
@@ -108,24 +106,6 @@ def test_sequence_and_target_tampering_are_rejected(tmp_path):
         validate_references(splits, log, retrieval=True)
 
 
-def test_dataset_encodes_only_on_access(tmp_path, monkeypatch):
-    import hstu.retrieval.data.dataset as module
-    event_data(tmp_path / 'raw')
-    prepare_recall(tmp_path / 'raw', tmp_path / 'data')
-    calls = []
-    original = module.encode_history
-
-    def record(history, index, max_history):
-        calls.append(len(history))
-        return original(history, index, max_history)
-
-    monkeypatch.setattr(module, 'encode_history', record)
-    datasets, _, _ = module.load_data(tmp_path / 'data', max_history=2)
-    assert calls == []
-    datasets['test'][0]
-    assert calls == [2]
-
-
 def test_debug_function_uses_same_half_open_window():
     sequences = {7: [10, 20, 30, 40]}
     reference = dict(user_id=7, position=3, history_end=3, target=40)
@@ -134,33 +114,7 @@ def test_debug_function_uses_same_half_open_window():
     assert slice_history(sequences[7], 0, 2) == []
 
 
-def test_expanded_data_requires_preparation(tmp_path):
-    rows = [dict(user_id=7, history=[10], target=20)]
-    save_samples(tmp_path / 'data', 'sid_next_item',
-                 {split: rows for split in ('train', 'validation', 'test')}, {})
-    with pytest.raises(ValueError, match='重新准备'):
-        load_sequence_samples(tmp_path / 'data', 'sid_next_item')
-
-
-def test_ranking_encoding_is_lazy(tmp_path, monkeypatch):
-    import hstu.ranking.data.dataset as module
-    event_data(tmp_path / 'raw')
-    prepare_rank(tmp_path / 'raw', tmp_path / 'data')
-    calls = []
-    original = module.encode_candidate
-
-    def record(history, *args):
-        calls.append(len(history))
-        return original(history, *args)
-
-    monkeypatch.setattr(module, 'encode_candidate', record)
-    datasets, _, _ = module.load_data(tmp_path / 'data', max_history=2)
-    assert calls == []
-    datasets['test'][0]
-    assert calls == [2]
-
-
-def test_tiger_encoding_is_lazy(tmp_path, monkeypatch):
+def test_tiger_dataset_does_not_reencode(tmp_path, monkeypatch):
     from tiger.data.dataset import SequenceDataset
     Catalog([10, 20], [[0], [1]], [2]).save(tmp_path / 'catalog.json')
     save_sequences(tmp_path / 'users.json', {7: [10, 20, 10, 20, 10]})
@@ -173,8 +127,8 @@ def test_tiger_encoding_is_lazy(tmp_path, monkeypatch):
         return original(self, history, max_history)
 
     monkeypatch.setattr(Catalog, 'encode_history', record)
-    pairs, catalog, _ = load_tiger(tmp_path / 'data', max_history=2)
-    dataset = SequenceDataset(pairs['test'], catalog, max_history=2)
+    pairs, catalog, _ = load_tiger(tmp_path / 'data')
+    dataset = SequenceDataset(pairs['test'])
     assert calls == []
     dataset[0]
-    assert calls == [2]
+    assert calls == []

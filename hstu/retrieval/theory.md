@@ -23,7 +23,7 @@
 ## 源码阅读顺序
 
 - `hstu/backbone.py`：排序与召回共享的 dense HSTUBlock，不共享训练权重。
-- `hstu/retrieval/data/prepare.py`：固定点击目标的位置及时间归属，保存完整序列和三路目标索引。
+- `hstu/retrieval/data/prepare.py`：固定点击目标的位置及时间归属，将可见历史和目标商品一起写入各切分。
 - `hstu/retrieval/data/dataset.py`：按需截取历史、索引转换与批次。
 - `model.py`：用户编码、商品编码、归一化点积及温度缩放。
 - [训练调度](train.py) 调用[单轮更新](epoch.py)，按[全库分类评估](evaluate.py) 的验证交叉熵选模。

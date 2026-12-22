@@ -64,7 +64,8 @@ def prepare(
     return save_samples(output_dir, 'multitask',
                         {Split.TRAIN: rows[:first], Split.VALIDATION: rows[first:second], Split.TEST: rows[second:]},
                         dict(task_types=types, input_dim=features.shape[1], mode=mode, seed=seed,
-                             noise=noise, scale=scale, correlation=correlation))
+                             noise=noise, scale=scale, correlation=correlation),
+                        input_config=dict(task_types=types))
 
 
 def main() -> None:

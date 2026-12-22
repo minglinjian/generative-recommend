@@ -27,6 +27,9 @@ class NumericFeatures(NamedTuple):
     price: float = 0.
 
 
+TASK = 'mtgr'
+
+
 class FeatureSchema:
     """共享特征布局。各词表为补齐位置预留第 0 行。"""
     VERSION = 1
@@ -59,7 +62,7 @@ class WindowFeatures(TypedDict):
 
 
 class WindowReference(RankingReference, WindowFeatures):
-    """落盘时只记录历史截止位置。"""
+    """准备阶段用历史截止位置计算特征。"""
 
 
 class WindowRequest(Exposure, WindowFeatures):
@@ -78,6 +81,12 @@ class WindowToken(TypedDict):
     external_items: int
     labels: Sequence[float]
     mask: list[bool]
+
+
+class WindowSample(TypedDict):
+    user_id: int
+    window_start: int
+    tokens: list[WindowToken]
 
 
 class WindowInputs(TypedDict):

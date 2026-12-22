@@ -1,36 +1,37 @@
 """在相同单请求输入下对比教师与学生的前向耗时。"""
 import time
-from typing import Optional, cast
+from typing import Optional
 
 import torch
 
-from common.schema import Checkpoint, model_inputs
+from common.schema import model_inputs
 from din.model import DINRanker
-from mtgr.data.dataset import MODEL_INPUTS, WindowDataset, collate_windows
-from mtgr.export import request_dataset
+from mtgr.data.dataset import MODEL_INPUTS, WindowDataset
 from mtgr.model import MTGRRanker
-from mtgr.schema import WindowRequest
+from mtgr.schema import TokenGroup
 
 
 def measure_forward_ms(
     dataset: WindowDataset,
-    state: Checkpoint,
     student: DINRanker,
     teacher: Optional[MTGRRanker],
 ) -> dict[str, float]:
     """固定同一请求，预热后统计单次前向的平均毫秒数，排除数据加载和指标计算。
 
     :param dataset: 提供计时请求及历史的窗口数据集，使用首个窗口的首条请求。
-    :param state: 与当前模型匹配的权重文件内容及配套配置。
     :param student: 待计时的 DIN 学生模型。
     :param teacher: 待计时的教师模型，未提供时只测学生。
     """
-    window = dataset.windows[0]
-    request = cast(WindowRequest, dict(window[0]))
-    events = dataset.sequences[request['user_id']]
-    request['history'] = list(events[:window[0]['history_end']])
-    request_batch = collate_windows([request_dataset(request, state)[0]])
-    inference_inputs = model_inputs(request_batch, MODEL_INPUTS)
+    row = dataset[0]
+    # 保留首个请求和它可见的前缀，与单请求推理使用相同的时间边界。
+    target = row['groups'] == TokenGroup.TARGET
+    first = row['request_ids'][target][0]
+    timestamp = row['timestamps'][target][0]
+    visible = ((row['groups'] == TokenGroup.PROFILE)
+               | (~target & (row['timestamps'] < timestamp))
+               | (target & (row['request_ids'] == first)))
+    inference_inputs = {name: values[visible].unsqueeze(0)
+                        for name, values in model_inputs(row, MODEL_INPUTS).items()}
     warmup_runs = 3
     measured_runs = 20
     timings = {}

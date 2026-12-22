@@ -5,7 +5,7 @@ from pathlib import Path
 
 from common.samples import Split
 from . import V1, V2
-from .features.schema import FULL, MODES
+from .features.schema import FULL, LONG_LIMIT, MODES, SHORT_LIMIT
 
 DEFAULT_SEED = 42
 DEFAULT_MIN_REWARD = 0.4
@@ -30,12 +30,10 @@ def parser_for(description: str) -> ArgumentParser:
 
 
 def add_session_inputs(parser: ArgumentParser) -> None:
-    """注册用户完整序列和商品语义目录的路径选项。
+    """注册商品语义目录的路径选项。
 
     :param parser: 要原地添加选项的命令行解析器。
     """
-    parser.add_argument('--sequences-file', type=Path, default=DATA / 'sequences.txt',
-                        help='按样本截止位置截取用户历史，同目录提供清单')
     parser.add_argument('--catalog', type=Path, default=DATA / 'catalog.json',
                         help='商品 ID 与语义 ID 的映射')
 
@@ -91,29 +89,36 @@ def add_min_reward(parser: ArgumentParser) -> None:
                         help='监督训练只使用奖励达到此阈值的会话')
 
 
+def add_behavior_limits(parser: ArgumentParser) -> None:
+    """样本窗口与模型的位置表共用相同的容量配置。"""
+    parser.add_argument('--short-limit', type=int, default=SHORT_LIMIT, help='短期最近曝光数')
+    parser.add_argument('--long-limit', type=int, default=LONG_LIMIT, help='更早的有效行为数上限')
+
+
 def add_model_dimensions(parser: ArgumentParser) -> None:
-    """注册最大历史商品数和模型隐藏维度选项。
+    """注册特征模式和模型隐藏维度选项。
 
     :param parser: 要原地添加选项的命令行解析器。
     """
     parser.add_argument('--feature-mode', choices=MODES, default=FULL, help='仅历史、历史加画像或完整三路特征')
     parser.add_argument('--user-id', action='store_true', help='额外学习训练用户身份向量')
-    parser.add_argument('--max-history', type=int, default=20, help='最多保留的最近历史商品数')
     parser.add_argument('--d-model', type=int, default=32, help='模型隐藏维度')
 
 
-def training_parser(description: str, *, output_help: str = '保存最优权重、语义目录、训练记录和摘要的目录') -> ArgumentParser:
+def training_parser(description: str, *, offline: bool = True,
+                    output_help: str = '保存最优权重、训练记录和摘要的目录') -> ArgumentParser:
     """创建含数据路径、输出目录和优化参数的会话训练解析器。
 
     :param description: 命令行帮助页中的用途说明。
+    :param offline: 是否从训练文件读取曝光，在线模拟只读取验证文件。
     :param output_help: 可选，帮助页中对输出目录用途的说明。
     """
     parser = parser_for(description)
-    parser.add_argument('--train-file', type=Path, default=DATA / f'{Split.TRAIN}.txt',
-                        help='训练请求，包含历史截止位置、目标列表及奖励')
+    if offline:
+        parser.add_argument('--train-file', type=Path, default=DATA / f'{Split.TRAIN}.txt',
+                            help='已编码的训练样本')
     parser.add_argument('--validation-file', type=Path, default=DATA / f'{Split.VALIDATION}.txt',
                         help='验证请求，用于每轮评估和选择最优模型')
-    add_session_inputs(parser)
     parser.add_argument('--output-dir', required=True, type=Path, default=argparse.SUPPRESS,
                         help=output_help)
     parser.add_argument('--epochs', type=int, default=3, help='训练轮数，对齐时为每轮偏好采样后的训练轮数')

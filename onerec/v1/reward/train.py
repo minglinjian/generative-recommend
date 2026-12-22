@@ -1,17 +1,19 @@
 """从全部训练曝光学习奖励，包括低质量会话。"""
 import math
 from argparse import Namespace
-from typing import Sized, cast
 
 import torch
 
+from common.json_io import read_lines
 from common.runtime import reserve_output_dir
-from common.samples import Split
+from common.samples import INPUT_CONFIG
 from common.training import training_loader
 
-from onerec.cli import add_model_dimensions, training_parser
-from onerec.data.dataset import encode_lists
-from onerec.experiment import REWARD, dimensions, output_for, setup, update
+from onerec.cli import DATA, add_model_dimensions, training_parser
+from onerec.data.schema import REWARD_FILE
+from onerec.data.dataset import reward_batch
+from onerec.checkpoint import REWARD, output_for
+from onerec.train import MAX_GRAD_NORM, dimensions, setup_training
 from .evaluate import evaluate
 from .model import RewardModel
 
@@ -21,25 +23,31 @@ def train(args: Namespace) -> None:
 
     :param args: 训练与验证文件、模型维度、优化参数及权重输出目录。
     """
-    data = setup(args)
-    model = RewardModel(**dimensions(data, args))
-    rows = data.examples(Split.TRAIN, args.max_history)
-    valid = data.examples(Split.VALIDATION, args.max_history)
-    loader = training_loader(rows, args.batch_size, args.seed, collate_fn=list)
+    setup_training(args)
+    config_row, = read_lines(args.train_file.parent / INPUT_CONFIG)
+    rows = read_lines(args.train_file)
+    valid = read_lines(args.validation_file)
+    model = RewardModel(**dimensions(config_row, rows, args))
+    loader = training_loader(rows, args.batch_size, args.seed, collate_fn=reward_batch)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
     with reserve_output_dir(args.output_dir):
-        output = output_for(args, data, model, REWARD)
+        output = output_for(args, config_row['catalog'], model, REWARD)
         best = math.inf
         for epoch in range(1, args.epochs + 1):
             model.train()
             total = 0.
-            for rows in loader:
-                estimates = model(*encode_lists(data.catalog, rows, args.max_history))
-                loss = (estimates - torch.tensor([r['reward'] for r in rows])).square().mean()
-                update(model, optimizer, loss)
-                total += loss.item() * len(rows)
-            validation = evaluate(model, data.catalog, valid, args.batch_size)
-            output.log_epoch(epoch=epoch, mse=total / len(cast(Sized, loader.dataset)), validation=validation)
+            for source, codes, rewards in loader:
+                estimates = model(source, codes)
+                loss = (estimates - rewards).square().mean()
+                if not torch.isfinite(loss):
+                    raise RuntimeError('会话训练损失非有限')
+                optimizer.zero_grad(set_to_none=True)
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(), MAX_GRAD_NORM, error_if_nonfinite=True)
+                optimizer.step()
+                total += loss.item() * len(rewards)
+            validation = evaluate(model, valid, args.batch_size)
+            output.log_epoch(epoch=epoch, mse=total / len(rows), validation=validation)
             if validation['mae'] < best:
                 best = validation['mae']
                 summary = dict(epoch=epoch, validation=validation)
@@ -50,6 +58,7 @@ def train(args: Namespace) -> None:
 def main() -> None:
     """解析命令行选项，使用全部训练曝光学习会话奖励。"""
     parser = training_parser('使用全部训练曝光学习会话奖励')
+    parser.set_defaults(train_file=DATA / REWARD_FILE)
     add_model_dimensions(parser)
     train(parser.parse_args())
 

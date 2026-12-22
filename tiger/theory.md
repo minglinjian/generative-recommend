@@ -13,7 +13,7 @@
 | 解码输入 | BOS | c₁ | c₂ | c₃ |
 | 监督目标 | c₁ | c₂ | c₃ | EOS |
 
-这就是目标右移。训练时给出正确前缀，因果掩码挡住后面的码字，避免模型提前读到答案。BOS 启动预测，EOS 表示商品结束。[样本编码](data/dataset.py) 负责右移，[模型](model.py) 对有效目标计算交叉熵。
+这就是目标右移。训练时给出正确前缀，因果掩码挡住后面的码字，避免模型提前读到答案。BOS 启动预测，EOS 表示商品结束。[样本编码](data/prepare.py) 负责右移，[模型](model.py) 对有效目标计算交叉熵。
 
 ## 预测出的编码一定能查到商品吗？
 
@@ -29,6 +29,6 @@
 
 按 [序列协议](data/sequences.py) → [准备入口](data/prepare.py) → [Dataset](data/dataset.py) → [模型](model.py) → [训练调度](train.py) → [单轮更新](epoch.py) → [生成约束](generation.py) → [评估](metrics.py) 阅读。teacher forcing 在训练时提供右移的真实目标编码；生成时逐步预测，合法前缀约束避免生成不存在于商品目录的 SID。
 
-[SID 词表与 Catalog](../semantic_ids/README.md) 定义编码空间，[动态样本调试](../common/README.md#动态样本调试) 可查看截取后的历史。该模块预测下一个商品，不输出点击概率，也不包含线上召回索引服务。
+[SID 词表与 Catalog](../semantic_ids/README.md) 定义编码空间，[查看训练样本](../common/README.md#查看训练样本) 可查看截取后的历史。该模块预测下一个商品，不输出点击概率，也不包含线上召回索引服务。
 
 编码解码器和批量搜索与 [OneRec](../onerec/README.md) 共用，详见[共享组件](../generation/README.md)。TIGER 将结束标记 EOS 的对数概率计入单件商品的路径得分。

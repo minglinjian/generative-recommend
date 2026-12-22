@@ -1,5 +1,4 @@
 """把请求转换成三路张量，并合并各分支的输出和补齐掩码。"""
-from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Optional, Union
 
@@ -7,13 +6,11 @@ import torch
 from torch import Tensor, nn
 from torch.nn.utils.rnn import pad_sequence
 
-from onerec.data.schema import Event, UserContext
-from semantic_ids.catalog import Catalog
 from semantic_ids.vocabulary import Vocabulary
 
 from .behavior import BehaviorEncoder
 from .profile import ProfileEncoder
-from .schema import BEHAVIOR_SIZES, FULL, HISTORY, PROFILE_GROUPS, FeatureConfig, behavior_fields
+from .schema import BEHAVIOR_SIZES, FULL, HISTORY, PROFILE_FIELDS, FeatureConfig
 
 
 @dataclass
@@ -36,26 +33,8 @@ def history_only(history: Tensor, sid_length: int, limit: int) -> FeatureBatch:
     short = pad_sequence(recent, batch_first=True)
     empty = short.new_zeros(*short.shape[:2], len(BEHAVIOR_SIZES))
     short = torch.cat((short, empty), -1)
-    profile = history.new_zeros(history.size(0), sum(map(len, PROFILE_GROUPS)))
+    profile = history.new_zeros(history.size(0), len(PROFILE_FIELDS))
     return FeatureBatch(history, [None] * history.size(0), profile, short, short[:, :0])
-
-
-def collate(catalog: Catalog, history: Tensor, contexts: Sequence[UserContext]) -> FeatureBatch:
-    """每个行为位置保存整件商品的 SID 和各行为字段。整批无长期行为时长度为零。"""
-    width = len(catalog.sizes) + len(BEHAVIOR_SIZES)
-
-    def encode(events: list[Event], context: UserContext) -> Tensor:
-        rows = []
-        for event in events:
-            sid = catalog.item_to_sid[event['item_id']]
-            rows.append([*catalog.vocabulary.encode(sid), *behavior_fields(event, context)])
-        return torch.tensor(rows, dtype=torch.long).reshape(-1, width)
-
-    fields = [key for group in PROFILE_GROUPS for key in group]
-    profile = torch.tensor([[c['profile'][k] for k in fields] for c in contexts])
-    short = pad_sequence([encode(c['short'], c) for c in contexts], batch_first=True)
-    long = pad_sequence([encode(c['long'], c) for c in contexts], batch_first=True)
-    return FeatureBatch(history, [c['user_id'] for c in contexts], profile, short, long)
 
 
 class UserEncoder(nn.Module):

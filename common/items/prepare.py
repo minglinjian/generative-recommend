@@ -8,6 +8,7 @@ from common.schema import FilePath, ItemRow, Manifest
 from common.validation import integer
 
 from .dataset import load_items
+from .preprocessing import fit_standardizer, standardize
 from .synthetic import generate_items
 
 
@@ -55,12 +56,16 @@ def prepare_items(
     order = torch.randperm(len(x), generator=torch.Generator().manual_seed(seed)).tolist()
     rows = [ItemRow(item_id=item, embedding=vector) for item, vector in zip(ids.tolist(), x.tolist())]
     first, second = int(len(x)*.8), int(len(x)*.9)
-    splits = {name: [rows[i] for i in indices] for name, indices in
+    # 仅用训练商品拟合标准化参数，导出时仍使用原始商品库。
+    mean, std = fit_standardizer(x[order[:first]])
+    normalized = standardize(x, mean, std).tolist()
+    splits = {name: [ItemRow(item_id=rows[i]['item_id'], embedding=normalized[i]) for i in indices] for name, indices in
               zip(Split.ALL, (order[:first], order[first:second], order[second:]))}
     manifest = save_samples(output_dir, 'item_quantization', splits,
                             dict(seed=seed, split_rule='item_random_80_10_10', input_dim=x.shape[1],
                                  source=str(source) if source else None, mode=mode if source is None else None),
-                            write_assets=lambda directory: write_lines(directory / "items.txt", rows))
+                            write_assets=lambda directory: write_lines(directory / "items.txt", rows),
+                            input_config=dict(mean=mean.tolist(), std=std.tolist()))
     return manifest
 
 

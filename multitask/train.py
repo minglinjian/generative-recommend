@@ -7,7 +7,7 @@ import torch
 
 from common.cli import MULTITASK, add_sample_files, parser_for, training_options
 from common.runtime import load_checkpoint, reserve_output_dir
-from common.samples import Split
+from common.samples import Split, training_files
 from common.schema import FilePath, SplitFiles
 from common.training import TrainingOutput, training_loader, validate_training_options
 from common.validation import integer
@@ -30,12 +30,12 @@ def train(
     seed: int = 42,
     split_files: Optional[SplitFiles] = None,
 ) -> dict[str, object]:
-    """读取固定切分，逐批应用策略，按验证损失选模后仅测试最佳权重。
+    """读取固定切分，逐批应用策略，按验证损失保存最佳权重。
 
     模型优化器由本函数推进；UWL/GradNorm 的内部优化器只更新策略参数。
     输出 best.pt、逐轮 history.jsonl 和 summary.json，并返回汇总报告。
 
-    :param data_dir: 包含样本清单与固定切分文件的目录。
+    :param data_dir: 包含输入配置与固定切分文件的目录。
     :param output_dir: 写入本次产物的目录，须不存在或为空。
     :param method: 可选，训练时采用的多任务优化策略名。
     :param epochs: 可选，完整遍历训练集的轮数。
@@ -43,16 +43,16 @@ def train(
     :param hidden_dim: 可选，隐藏层宽度。
     :param learning_rate: 可选，优化器每步更新参数的学习率。
     :param seed: 可选，控制随机初始化或抽样顺序的种子。
-    :param split_files: 可选，只读取映射中列出的切分，省略整个映射时读取目录中的全部切分。
-    :return: 本次实验的最优轮次、验证与测试结果及运行配置。
+    :param split_files: 可选，只读取映射中列出的切分，仅使用训练和验证文件。
+    :return: 本次实验的最优轮次、验证结果及运行配置。
     """
     validate_training_options(epochs, batch_size, learning_rate, seed, threads=1)
     integer(hidden_dim, '隐藏维度', 1)
     torch.set_num_threads(1)
     torch.manual_seed(seed)
-    datasets, manifest = load_data(data_dir, split_files=split_files)
-    types = manifest['metadata']['task_types']
-    model_config = dict(input_dim=manifest['metadata']['input_dim'], task_count=len(types), hidden_dim=hidden_dim)
+    datasets, inputs = load_data(data_dir, split_files=training_files(data_dir, split_files))
+    types = inputs['task_types']
+    model_config = dict(input_dim=datasets[Split.TRAIN].tensors[0].shape[1], task_count=len(types), hidden_dim=hidden_dim)
     model = MultiTaskModel(**model_config)
     strategy = create_method(method, types, learning_rate=learning_rate, seed=seed)
     # SGD 无动量、不加权重衰减，使实际更新方向与梯度诊断一致。
@@ -66,7 +66,7 @@ def train(
     config = dict(method=method, epochs=epochs, batch_size=batch_size, learning_rate=learning_rate, seed=seed)
     output = TrainingOutput(
         output_dir, version=1, model_type='multitask', model_config=model_config,
-        task_types=types, training_config=config, data_manifest=manifest,
+        task_types=types, training_config=config,
     )
     with reserve_output_dir(output_dir):
         for epoch in range(1, epochs + 1):
@@ -82,13 +82,9 @@ def train(
                 output.save_best(model, strategy_state=strategy.state_dict(),
                                  best_epoch=epoch, validation=validation)
             print(f'第 {epoch}/{epochs} 轮，方法 {method}，验证归一化损失 {score:.4f}', flush=True)
-        # 测试不参与选模，重载最佳轮次以避免误评估最后一轮的内存模型。
         state = load_checkpoint(output.best_path)
-        model.load_state_dict(state['model_state'])
         summary = dict(method=method, best_epoch=best_epoch, validation=state[Split.VALIDATION],
-                       test=evaluate_model(model, datasets[Split.TEST], types),
-                       initial_training_losses=reference.tolist(), training_config=config,
-                       data_manifest=manifest)
+                       initial_training_losses=reference.tolist(), training_config=config)
         output.write_summary(summary)
     return summary
 

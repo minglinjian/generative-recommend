@@ -43,12 +43,12 @@ def test_degenerate_metrics_and_invalid_inputs():
 def test_training_reload_data_binding_and_ranking(tmp_path):
     data, output = tmp_path / 'data', tmp_path / 'run'
     generate(data, n_users=4, n_items=12, days=60, candidates=3, seed=42)
-    prepare(data, tmp_path / "samples")
-    summary = train(tmp_path / "samples", output, epochs=2, max_history=8, d_model=8, nhead=2, num_layers=1, batch_size=32)
+    prepare(data, tmp_path / "samples", max_history=8)
+    summary = train(tmp_path / "samples", output, epochs=2, d_model=8, nhead=2, num_layers=1, batch_size=32)
     assert (output / 'best.pt').exists()
     result = evaluate_checkpoint(output / 'best.pt', tmp_path / 'samples')
-    assert result == summary['test']
-    assert summary['train_valid_counts'][2] > 0
+    assert result and 'test' not in summary
+    assert evaluate_checkpoint(output / 'best.pt', tmp_path / 'samples', 'validation') == summary['validation']
     model, state = load_ranker(output / 'best.pt')
     index = ItemIndex(state['item_ids'])
     example = EventLog.load(data).examples('test', 8)[0]
@@ -133,7 +133,7 @@ def test_pytorch_reports_incompatible_weights(tmp_path, name):
         load_ranker(path)
 
 
-def test_summary_distinguishes_all_candidates_from_training_candidates(tmp_path):
+def test_prepare_removes_unlabeled_training_candidates(tmp_path):
     from common.json_io import write_lines
     raw = tmp_path / 'raw'
     raw.mkdir()
@@ -146,8 +146,9 @@ def test_summary_distinguishes_all_candidates_from_training_candidates(tmp_path)
     write_lines(raw / 'feedback.txt', [dict(request_id=i, item_id=10, action=a, timestamp=t)
                                       for i, t in [(0, 11), (2, 61), (3, 91)]
                                       for a in ['click', 'favorite', 'purchase']])
-    prepare(raw, tmp_path / 'data')
-    result = train(tmp_path / 'data', tmp_path / 'model', epochs=1, d_model=8, num_layers=1, max_history=3)
-    assert result['candidate_counts'] == dict(train=4, validation=2, test=2)
+    from common.json_io import read_lines
+    prepare(raw, tmp_path / 'data', max_history=3)
+    result = train(tmp_path / 'data', tmp_path / 'model', epochs=1, d_model=8, num_layers=1)
+    assert result['candidate_counts'] == dict(train=2, validation=2)
     assert result['training_candidate_count'] == 2
-    assert result['train_valid_counts'] == [2, 2, 2]
+    assert all(all(row['mask']) for row in read_lines(tmp_path / 'data/train.txt'))

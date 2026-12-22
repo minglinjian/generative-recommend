@@ -41,3 +41,27 @@ def evaluate_model(
                if kind == 'binary' else {'rmse': float((measures[i] / len(dataset)).sqrt())}))
                for i, kind in enumerate(task_types)]
     return dict(losses=losses.tolist(), metrics=metrics)
+
+
+def main() -> None:
+    import json
+    from pathlib import Path
+    from common.cli import parser_for
+
+    parser = parser_for('使用保存的权重独立评估留出样本')
+    parser.add_argument('--checkpoint', type=Path, required=True, help='模型权重')
+    parser.add_argument('--test-file', type=Path, required=True, help='测试样本')
+    args = parser.parse_args()
+    from common.runtime import load_checkpoint
+    from common.samples import Split
+    from .data.dataset import load_data
+    state = load_checkpoint(args.checkpoint)
+    model = MultiTaskModel(**state['model_config'])
+    model.load_state_dict(state['model_state'])
+    datasets, _ = load_data(args.test_file.parent, split_files={Split.TEST: args.test_file})
+    result = evaluate_model(model, datasets[Split.TEST], state['task_types'])
+    print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
+
+
+if __name__ == '__main__':
+    main()

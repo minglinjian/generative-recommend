@@ -5,12 +5,10 @@ from typing import Optional, Union, cast, overload
 import torch
 from torch.utils.data import Dataset
 
-from common.schema import FilePath, Manifest, SplitFiles
+from common.schema import FilePath, JsonRow, SplitFiles
 from common.validation import integer
-from hstu.data import RETRIEVAL_TASK
 from hstu.data.events import ItemIndex
 from hstu.data.schema import (
-    ClickExample,
     EncodedEvents,
     Event,
     EventBatch,
@@ -57,15 +55,9 @@ def collate(rows: Sequence[EncodedEvents]) -> EventBatch:
 
 
 class RetrievalDataset(Dataset):
-    """保存目标引用，按需截取和编码；不缓存每个目标的重复历史张量。"""
-    def __init__(self, examples: Sequence[ClickExample], index: ItemIndex, max_history: int) -> None:
-        """绑定点击样本和商品表，推迟到取样时编码历史。
-
-        :param examples: 含严格历史与下一次点击商品的样本视图。
-        :param index: 将外部商品 ID 映射到模型内部索引的商品表。
-        :param max_history: 最多保留的最近历史事件数，不含当前候选。
-        """
-        self.examples, self.index, self.max_history = examples, index, max_history
+    """直接读取已编码的点击样本。"""
+    def __init__(self, examples: Sequence[JsonRow]) -> None:
+        self.examples = examples
 
     def __len__(self) -> int:
         """返回目标点击次数，同一用户的多次点击分别计数。"""
@@ -86,27 +78,21 @@ class RetrievalDataset(Dataset):
         if isinstance(position, slice):
             return [self[i] for i in range(*position.indices(len(self)))]
         row = self.examples[position]
-        encoded = encode_history(row['history'], self.index, self.max_history)
-        # 输入商品索引为补齐预留 0，输出分类只包含真实商品，类别从 0 开始。
-        target = self.index.encode(row['target']) - 1
-        return RetrievalRow(**encoded, target=target, user_id=row['user_id'])
+        return RetrievalRow(item_ids=torch.tensor(row['item_ids']), actions=torch.tensor(row['actions']),
+                            timestamps=torch.tensor(row['timestamps']), target=row['target'], user_id=row['user_id'])
 
 
 def load_data(
     directory: FilePath,
-    max_history: int = 20,
     *,
     split_files: Optional[SplitFiles] = None,
-    sequences_file: Optional[FilePath] = None,
-) -> tuple[dict[str, RetrievalDataset], ItemIndex, Manifest]:
-    """加载完整序列与固定点击引用，按调用方历史长度创建惰性 Dataset。
+) -> tuple[dict[str, RetrievalDataset], ItemIndex, JsonRow]:
+    """加载包含历史和目标的点击样本。
 
-    :param directory: 保存样本清单及关联文件的目录。
-    :param max_history: 可选，最多保留的最近历史事件数，不含当前候选。
+    :param directory: 保存输入配置及关联文件的目录。
     :param split_files: 可选，只读取映射中列出的切分，省略整个映射时读取目录中的全部切分。
-    :param sequences_file: 可选，用户完整序列文件，按样本中的截止位置截取历史。
-    :return: 按切分组织的点击数据集、商品索引和准备清单。
+    :return: 按切分组织的点击数据集、商品索引和输入配置。
     """
-    examples, index, manifest = load_examples(
-        directory, RETRIEVAL_TASK, max_history, split_files=split_files, sequences_file=sequences_file)
-    return {s: RetrievalDataset(rows, index, max_history) for s, rows in examples.items()}, index, manifest
+    examples, index, config = load_examples(directory, split_files)
+    datasets = {split: RetrievalDataset(rows) for split, rows in examples.items()}
+    return datasets, index, config

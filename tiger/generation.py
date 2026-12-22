@@ -43,12 +43,19 @@ class Generator:
         :return: 与输入历史一一对应的推荐列表，每项含商品 ID、SID 和路径分数。
         :raises ValueError: 历史批次为空、返回数量无效或搜索宽度不足。
         """
+        encoded = [self.catalog.encode_history(h, self.model.config['max_history']) for h in histories]
+        return self.recommend_encoded(encoded, top_k, beam_width)
+
+    @torch.inference_mode()
+    def recommend_encoded(
+        self, histories: Sequence[Sequence[int]], top_k: int, beam_width: int,
+    ) -> list[list[Prediction]]:
+        """离线评估直接使用样本中的 SID 输入。"""
         if (not histories or type(top_k) is not int or type(beam_width) is not int
                 or top_k <= 0 or beam_width < top_k):
             raise ValueError('历史批次必须非空，beam_width 必须不小于正整数 top_k')
         device = next(self.model.parameters()).device
-        sources = [torch.tensor(self.catalog.encode_history(history, self.model.config['max_history']),
-                                dtype=torch.long) for history in histories]
+        sources = [torch.tensor(history, dtype=torch.long) for history in histories]
         source = pad_sequence(sources, batch_first=True, padding_value=self.catalog.vocabulary.pad).to(device)
         with evaluation_mode(self.model):
             memory, padding = self.model.encode(source)

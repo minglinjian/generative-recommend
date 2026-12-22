@@ -15,7 +15,7 @@ python3 -m din.export --checkpoint artifacts/din/baseline/best.pt \
 
 ## 最小完整示例
 
-先完成 [MTGR 指南第 1 步](../mtgr/guide.md#1-准备共享数据)，确保 `artifacts/mtgr/data/meta.txt` 已生成。已有数据可直接复用。本实验只训练 DIN，不需要 MTGR 权重。
+先完成 [MTGR 指南第 1 步](../mtgr/guide.md#1-准备共享数据)，确保 `artifacts/mtgr/data/config.txt` 已生成。已有数据可直接复用。本实验只训练 DIN，不需要 MTGR 权重。
 
 示例沿用全量脚本的目录。重新实验时请使用新的输出目录，并同步修改后续命令的路径。
 
@@ -29,19 +29,16 @@ python3 -m din.export --checkpoint artifacts/din/baseline/best.pt \
 python3 -m din.train \
   --train-file artifacts/mtgr/data/train.txt \
   --validation-file artifacts/mtgr/data/validation.txt \
-  --test-file artifacts/mtgr/data/test.txt \
-  --sequences-file artifacts/mtgr/data/sequences.txt \
   --output-dir artifacts/din/baseline --epochs 3
 ```
 
-检查 `artifacts/din/baseline` 中的 `history.jsonl` 和 `best.pt`。`summary.json` 已包含最佳模型的测试结果。第 2 步可单独复查。后续比较蒸馏效果时保留这份基线，学生从头训练。
+检查 `artifacts/din/baseline` 中的 `history.jsonl` 和 `best.pt`。`summary.json` 记录最佳轮次和验证结果。第 2 步单独计算测试指标。后续比较蒸馏效果时保留这份基线，学生从头训练。
 
 ### 2. 在测试集评估
 
 ```bash
 python3 -m din.evaluate --checkpoint artifacts/din/baseline/best.pt \
-  --test-file artifacts/mtgr/data/test.txt \
-  --sequences-file artifacts/mtgr/data/sequences.txt
+  --test-file artifacts/mtgr/data/test.txt
 ```
 
 按点击、收藏、购买分别查看有效标签数、AUC 和 LogLoss。AUC 衡量区分正负例的能力，LogLoss 衡量预测概率与标签之间的误差。

@@ -15,7 +15,7 @@ python3 -m din.export --checkpoint artifacts/din/logit/best.pt \
 
 ## 最小完整示例
 
-先完成 [MTGR 指南第 1 步](../mtgr/guide.md#1-准备共享数据)，确保 `artifacts/mtgr/data/meta.txt` 已生成。已有数据可直接复用。只想完成一次蒸馏，按第 1、2、4 步运行。若要判断蒸馏有没有帮助，再用同一份数据[训练独立 DIN 基线](../din/guide.md#1-训练独立基线)。
+先完成 [MTGR 指南第 1 步](../mtgr/guide.md#1-准备共享数据)，确保 `artifacts/mtgr/data/config.txt` 已生成。已有数据可直接复用。只想完成一次蒸馏，按第 1、2、4 步运行。若要判断蒸馏有没有帮助，再用同一份数据[训练独立 DIN 基线](../din/guide.md#1-训练独立基线)。
 
 ```mermaid
 flowchart TD
@@ -46,8 +46,6 @@ flowchart TD
 python3 -m mtgr.train \
   --train-file artifacts/mtgr/data/train.txt \
   --validation-file artifacts/mtgr/data/validation.txt \
-  --test-file artifacts/mtgr/data/test.txt \
-  --sequences-file artifacts/mtgr/data/sequences.txt \
   --output-dir artifacts/mtgr/teacher --epochs 3
 ```
 
@@ -61,8 +59,6 @@ python3 -m mtgr.train \
 python3 -m distillation.train \
   --train-file artifacts/mtgr/data/train.txt \
   --validation-file artifacts/mtgr/data/validation.txt \
-  --test-file artifacts/mtgr/data/test.txt \
-  --sequences-file artifacts/mtgr/data/sequences.txt \
   --teacher-checkpoint artifacts/mtgr/teacher/best.pt \
   --output-dir artifacts/din/logit --method logit --temperature 2 --epochs 3
 ```
@@ -75,23 +71,17 @@ python3 -m distillation.train \
 python3 -m distillation.train \
   --train-file artifacts/mtgr/data/train.txt \
   --validation-file artifacts/mtgr/data/validation.txt \
-  --test-file artifacts/mtgr/data/test.txt \
-  --sequences-file artifacts/mtgr/data/sequences.txt \
   --teacher-checkpoint artifacts/mtgr/teacher/best.pt --output-dir artifacts/din/mse \
   --method feature --feature-metric mse --epochs 3
 python3 -m distillation.train \
   --train-file artifacts/mtgr/data/train.txt \
   --validation-file artifacts/mtgr/data/validation.txt \
-  --test-file artifacts/mtgr/data/test.txt \
-  --sequences-file artifacts/mtgr/data/sequences.txt \
   --teacher-checkpoint artifacts/mtgr/teacher/best.pt \
   --output-dir artifacts/din/cosine --method feature --feature-metric cosine \
   --epochs 3
 python3 -m distillation.train \
   --train-file artifacts/mtgr/data/train.txt \
   --validation-file artifacts/mtgr/data/validation.txt \
-  --test-file artifacts/mtgr/data/test.txt \
-  --sequences-file artifacts/mtgr/data/sequences.txt \
   --teacher-checkpoint artifacts/mtgr/teacher/best.pt \
   --output-dir artifacts/din/relation --method relation --temperature 1 --epochs 3
 ```
@@ -102,8 +92,7 @@ python3 -m distillation.train \
 
 ```bash
 python3 -m din.evaluate --checkpoint artifacts/din/logit/best.pt \
-  --test-file artifacts/mtgr/data/test.txt \
-  --sequences-file artifacts/mtgr/data/sequences.txt
+  --test-file artifacts/mtgr/data/test.txt
 ```
 
 把 `logit` 换成 `baseline` 或已完成的其他方法。先对照各任务的有效标签数，再比较同一任务的 AUC、LogLoss 和请求级 NDCG。
@@ -112,7 +101,7 @@ python3 -m din.evaluate --checkpoint artifacts/din/logit/best.pt \
 
 各组学生模型保持相同的 `--d-model`、随机种子和训练预算。蒸馏自动沿用教师的历史长度和 Token 上限，基线也要使用相同配置。温度和 `--weight` 仅使用验证集选择，不根据测试结果调参。
 
-`history.jsonl` 记录 batch 均值损失、跳过数及验证指标；按验证成熟标签 BCE 选择 `best.pt`，最后重载一次测试。`summary.json` 包含三目标 AUC/LogLoss、请求级 NDCG、参数量和单请求前向耗时。耗时采用测试集第一个请求，同一 CPU 线程设置，预热 3 次后重复 20 次；只作小规模工程对照，不代表工业吞吐。合成数据仅验证正确性，不保证蒸馏提升。
+`history.jsonl` 记录批次平均损失、跳过数及验证指标。按验证集成熟标签 BCE 选择 `best.pt`。测试报告写入各模型的 `output/evaluation.json`，评估时可用 `--timings` 另存前向耗时，如 `artifacts/din/logit/output/timings.json`。
 
 ## 常见问题
 

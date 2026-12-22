@@ -10,7 +10,7 @@
 # V1 经过 IPA 对齐
 python3 -m onerec.export \
   --checkpoint artifacts/onerec/v1/alignment/best.pt \
-  --catalog artifacts/onerec/v1/alignment/catalog.json \
+  --catalog artifacts/onerec/shared/data/catalog.json \
   --request artifacts/onerec/shared/data/request.txt
 ```
 
@@ -39,8 +39,6 @@ python3 -m rqkmeans.data.prepare --output-dir artifacts/rqkmeans/data --n-items 
 python3 -m common.sample_checks artifacts/rqkmeans/data
 python3 -m rqkmeans.train \
   --train-file artifacts/rqkmeans/data/train.txt \
-  --validation-file artifacts/rqkmeans/data/validation.txt \
-  --test-file artifacts/rqkmeans/data/test.txt \
   --output-dir artifacts/rqkmeans/model --codebook-size 4 --iterations 5
 python3 -m rqkmeans.export --checkpoint artifacts/rqkmeans/model/model.pt --data artifacts/rqkmeans/data/items.txt --output-dir artifacts/rqkmeans/output
 ```
@@ -56,7 +54,7 @@ python3 -m onerec.data.prepare \
 
 打开 `shared/data/sessions.txt` 看第一行。默认每次请求展示 5 个视频，每个视频都有观看时长和点赞记录。再看 `shared/data/meta.txt` 的 `counts`，训练、验证、测试三份样本都应非空。后续步骤共用这份数据。想知道一行样本如何对应用户历史和目标列表，可以跟着[测试集第一条样本](../data/schema.md#还原一次测试请求)看。
 
-`train.txt`、`validation.txt` 和 `test.txt` 保存各阶段的目标列表和历史截止位置，程序从 `sequences.txt` 截取历史。加载时读取序列文件同目录的 `meta.txt`、`users.txt` 以及本阶段指定的切分。监督训练直接读取准备好的样本，列表评估通过 `--items` 读取商品向量。训练不会用测试样本更新模型。
+准备时用 `--max-history` 截取历史，用 `--min-reward`（默认 0.4）筛选监督样本。`train.txt` 保存编码后的特征、解码输入和标签，`reward_train.txt` 保留全部曝光的特征和奖励，`requests_train.txt` 供偏好采样，`tiger_train.txt` 供单商品对照。训练从样本目录的 `config.txt` 读取模型维度，按 `validation.txt` 选模。`test.txt` 留给独立评估。
 
 ## V1 监督训练与 IPA
 
@@ -95,13 +93,11 @@ flowchart TD
 python3 -m onerec.v1.train \
   --train-file artifacts/onerec/shared/data/train.txt \
   --validation-file artifacts/onerec/shared/data/validation.txt \
-  --sequences-file artifacts/onerec/shared/data/sequences.txt \
-  --catalog artifacts/onerec/shared/data/catalog.json \
   --output-dir artifacts/onerec/v1/dense
 
 python3 -m onerec.export \
   --checkpoint artifacts/onerec/v1/dense/best.pt \
-  --catalog artifacts/onerec/v1/dense/catalog.json \
+  --catalog artifacts/onerec/shared/data/catalog.json \
   --request artifacts/onerec/shared/data/request.txt
 ```
 
@@ -115,8 +111,6 @@ python3 -m onerec.export \
 python3 -m onerec.v1.train \
   --train-file artifacts/onerec/shared/data/train.txt \
   --validation-file artifacts/onerec/shared/data/validation.txt \
-  --sequences-file artifacts/onerec/shared/data/sequences.txt \
-  --catalog artifacts/onerec/shared/data/catalog.json \
   --output-dir artifacts/onerec/v1/moe \
   --experts 4 --top-k 2
 ```
@@ -125,21 +119,18 @@ python3 -m onerec.v1.train \
 
 ### 3. 训练奖励模型（RM），检查预测误差
 
-奖励模型需要学会区分高、低反馈列表，因此保留全部训练曝光，包括第 2 步筛掉的低奖励会话。它根据观看历史和实际展示的列表预测 `reward`，用均方误差训练，将验证集平均绝对误差最低的模型保存为 `reward/best.pt`。这一步不依赖生成模型权重。
+奖励模型需要学会区分高、低反馈列表，因此保留全部训练曝光，包括准备阶段筛掉的低奖励会话。它根据观看历史和实际展示的列表预测 `reward`，用均方误差训练，将验证集平均绝对误差最低的模型保存为 `reward/best.pt`。这一步不依赖生成模型权重。
 
 第二条命令在测试集上比较预测奖励和实际记录的奖励。
 
 ```bash
 python3 -m onerec.v1.reward.train \
-  --train-file artifacts/onerec/shared/data/train.txt \
+  --train-file artifacts/onerec/shared/data/reward_train.txt \
   --validation-file artifacts/onerec/shared/data/validation.txt \
-  --sequences-file artifacts/onerec/shared/data/sequences.txt \
-  --catalog artifacts/onerec/shared/data/catalog.json \
   --output-dir artifacts/onerec/v1/reward
 
 python3 -m onerec.v1.reward.evaluate \
   --test-file artifacts/onerec/shared/data/test.txt \
-  --sequences-file artifacts/onerec/shared/data/sequences.txt \
   --catalog artifacts/onerec/shared/data/catalog.json \
   --checkpoint artifacts/onerec/v1/reward/best.pt
 ```
@@ -172,13 +163,13 @@ python3 -m onerec.v1.reward.evaluate \
 
 ```bash
 python3 -m onerec.v1.alignment.train \
+  --exposures-file artifacts/onerec/shared/data/requests_train.txt \
   --train-file artifacts/onerec/shared/data/train.txt \
   --validation-file artifacts/onerec/shared/data/validation.txt \
-  --sequences-file artifacts/onerec/shared/data/sequences.txt \
   --catalog artifacts/onerec/shared/data/catalog.json \
   --checkpoint artifacts/onerec/v1/moe/best.pt \
   --reward artifacts/onerec/v1/reward/best.pt \
-  --rounds 2 --epochs 1 --dpo-weight 1.0 --min-reward 0.4 \
+  --rounds 2 --epochs 1 --dpo-weight 1.0 \
   --output-dir artifacts/onerec/v1/alignment
 ```
 
@@ -204,7 +195,6 @@ python3 -m onerec.v1.alignment.train \
 ```bash
 python3 -m onerec.evaluate \
   --test-file artifacts/onerec/shared/data/test.txt \
-  --sequences-file artifacts/onerec/shared/data/sequences.txt \
   --catalog artifacts/onerec/shared/data/catalog.json \
   --items artifacts/onerec/shared/data/items.txt \
   --checkpoint artifacts/onerec/v1/alignment/best.pt
@@ -217,7 +207,7 @@ python3 -m onerec.evaluate \
 ```bash
 python3 -m onerec.export \
   --checkpoint artifacts/onerec/v1/alignment/best.pt \
-  --catalog artifacts/onerec/v1/alignment/catalog.json \
+  --catalog artifacts/onerec/shared/data/catalog.json \
   --request artifacts/onerec/shared/data/request.txt
 ```
 
@@ -231,9 +221,9 @@ for mode in history profile; do
   out="artifacts/onerec/v1/moe_$mode"
   python3 -m onerec.v1.train --feature-mode "$mode" --num-layers 1 --experts 4 --top-k 2 \
     --train-file "$data/train.txt" --validation-file "$data/validation.txt" \
-    --catalog "$data/catalog.json" --sequences-file "$data/sequences.txt" --output-dir "$out"
+    --output-dir "$out"
   python3 -m onerec.evaluate --checkpoint "$out/best.pt" --catalog "$data/catalog.json" \
-    --sequences-file "$data/sequences.txt" --test-file "$data/test.txt" --items "$data/items.txt"
+    --test-file "$data/test.txt" --items "$data/items.txt"
 done
 ```
 
@@ -243,7 +233,7 @@ done
 
 - 准备数据时用 `--users`、`--sessions`、`--session-size` 调整用户数、每人请求数、列表长度，默认分别为 32、28、5。
 - `--short-limit` 和 `--long-limit` 默认是 20 和 100。含画像的模式可加 `--user-id`，训练集外的用户映射为未知。
-- 监督训练和 IPA 使用相同的 `--min-reward`，默认 0.4。
+- 监督训练和 IPA 共用准备阶段按 `--min-reward` 筛选的 `train.txt`。
 - `--rounds` 控制 IPA 轮数，`--beta` 控制偏好强度，默认分别为 2 和 0.1。
 - `--dpo-weight` 是联合损失中 DPO 的权重，默认 1.0，须为有限正数。偏好训练的 `--beam-width` 至少为 2。
 
@@ -251,6 +241,6 @@ done
 
 **输出目录非空怎么办？** 重跑时为该步骤指定新的输出目录，并同步更新后续命令中读取这些产物的路径。
 
-**没有可用训练样本怎么办？** 先检查三段时间是否都有带历史、反馈已成熟的请求。若准备成功但监督训练没有合格样本，再检查训练行的 `reward` 分布与筛选阈值。
+**没有可用训练样本怎么办？** 先检查三段时间是否都有带历史、反馈已成熟的请求。再检查准备阶段的 `--min-reward` 是否过高。
 
-**权重和目录不匹配怎么办？** 推理时使用与 `best.pt` 同目录的 `catalog.json`。更换商品库或重新量化后，需要重新准备数据并训练下游模型。
+**权重和目录不匹配怎么办？** 推理时使用准备目录中的 `catalog.json`。更换商品库或重新量化后，需要重新准备数据并训练下游模型。

@@ -26,24 +26,24 @@ python3 -m rqvae.data.prepare --output-dir artifacts/rqvae/data --n-items 320
 
 下面一条命令完成两个阶段。
 
-1. **初始化。** 用训练集拟合标准化参数。将编码器输出逐层做 K-Means，每层减去选中的中心，把剩余部分交给下一层。这里的 K-Means 在本模块内部运行，无需先训练 RQ-KMeans。
+1. **初始化。** 准备阶段已经用训练集拟合标准化参数。将编码器输出逐层做 K-Means，每层减去选中的中心，把剩余部分交给下一层。这里的 K-Means 在本模块内部运行，无需先训练 RQ-KMeans。
 2. **联合训练。** [模型](model.py)把各层选中的码字相加，交给解码器重建商品向量。重建损失衡量信息保留程度，码本损失让码字接近对应残差，承诺损失约束编码器输出。每件商品逐层选中的码字编号组成原始 SID。
 
 ```bash
 python3 -m rqvae.train \
   --train-file artifacts/rqvae/data/train.txt \
   --validation-file artifacts/rqvae/data/validation.txt \
-  --test-file artifacts/rqvae/data/test.txt \
   --output-dir artifacts/rqvae/model --epochs 3
 ```
 
-检查 `model/summary.json` 的验证与测试损失。只有训练集参与标准化参数拟合和码本初始化，验证重构误差最低的一轮会保存为 `best.pt`。
+检查 `model/summary.json` 的验证损失。只有训练集参与标准化参数拟合和码本初始化，验证重构误差最低的一轮会保存为 `best.pt`。
 
 ### 3. 给全量商品编码
 
 ```bash
 python3 -m rqvae.export --checkpoint artifacts/rqvae/model/best.pt \
   --data artifacts/rqvae/data/items.txt --output-dir artifacts/rqvae/output
+python3 -m rqvae.evaluate --checkpoint artifacts/rqvae/model/best.pt --test-file artifacts/rqvae/data/test.txt > artifacts/rqvae/output/evaluation.json
 ```
 
 导出使用全量向量，确保后面模拟用户行为时能查到每件商品。
@@ -54,7 +54,8 @@ python3 -m rqvae.export --checkpoint artifacts/rqvae/model/best.pt \
 |---|---|
 | `artifacts/rqvae/data/items.txt` | 全量商品向量，后续编码和交互模拟使用 |
 | `artifacts/rqvae/model/best.pt` | 验证重构误差选出的最优模型 |
-| `artifacts/rqvae/model/summary.json` | 训练配置、验证结果与独立测试损失 |
+| `artifacts/rqvae/model/summary.json` | 训练配置与验证结果 |
+| `artifacts/rqvae/output/evaluation.json` | 独立测试损失 |
 | `artifacts/rqvae/output/semantic_ids.csv` | 可直接查看的商品与离散编码 |
 | `artifacts/rqvae/output/catalog.json` | TIGER 使用的商品/SID 目录 |
 | `artifacts/rqvae/output/metrics.json` | 重构与离散编码统计 |

@@ -6,13 +6,20 @@ from torch import Tensor
 from common.schema import HistoryReference, ItemId
 
 
+TASK = 'sid_next_item'
+
+
 class TargetReference(HistoryReference):
     position: int
     target: ItemId
 
 
-class TargetExample(TargetReference):
-    history: list[ItemId]
+class TargetExample(TypedDict):
+    source: list[int]
+    inputs: list[int]
+    labels: list[int]
+    target: ItemId  # 生成排名的真实商品
+
 
 
 class Prediction(TypedDict):

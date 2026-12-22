@@ -1,10 +1,12 @@
 """测试时每个请求只使用得分最高的完整列表。"""
 import json
 from pathlib import Path
+from typing import NamedTuple
 
 import torch
 
-from common.samples import Split
+from common.items.dataset import load_items
+from semantic_ids.catalog import Catalog
 from onerec.model import OneRecBase
 
 from .cli import (
@@ -17,14 +19,28 @@ from .cli import (
     add_threads,
     parser_for,
 )
-from .data.dataset import SessionData
-from .epoch import run_epoch
-from .experiment import batches, restore
+from .data.dataset import batches, load_sessions
+from .data.schema import SessionExample
+from .train import validate
+from .checkpoint import restore
 from .generation import Generator
 from .metrics import metrics
 
 
-def evaluate(model: OneRecBase, data: SessionData, beam_width: int, batch_size: int) -> dict[str, object]:
+class EvaluationData(NamedTuple):
+    catalog: Catalog
+    rows: list[SessionExample]
+    features: dict[int, torch.Tensor]
+
+
+def load_evaluation_data(catalog: Catalog, test_file: Path, items_file: Path) -> EvaluationData:
+    """列表评估额外使用商品向量计算覆盖率和多样性。"""
+    products = load_items(items_file)
+    features = dict(zip(products['item_ids'].tolist(), products['embeddings']))
+    return EvaluationData(catalog, load_sessions(test_file), features)
+
+
+def evaluate(model: OneRecBase, data: EvaluationData, beam_width: int, batch_size: int) -> dict[str, object]:
     """在测试集上评估 OneRec 的列表质量与逐码位预测能力。
 
     每个请求只取累计对数概率最高的完整列表计算推荐指标。
@@ -38,14 +54,14 @@ def evaluate(model: OneRecBase, data: SessionData, beam_width: int, batch_size: 
     :raises ValueError: 搜索宽度或批量不为正数，或模型词表与目录不匹配。
     """
     generator = Generator(model, data.catalog)
-    rows = data.examples(Split.TEST, model.config['max_history'])
+    rows = data.rows
     predictions: list[list[int]] = []
     for group in batches(rows, batch_size):
         choices = generator.recommend([r['history'] for r in group], beam_width,
                                     contexts=[r['context'] for r in group])
         predictions.extend(c[0]['items'] for c in choices)
-    return dict(**metrics(rows, predictions, data.features, data.size),
-                **run_epoch(model, data.catalog, batches(rows, batch_size)))
+    return dict(**metrics(rows, predictions, data.features, model.config['session_size']),
+                **validate(model, batches(rows, batch_size)))
 
 
 def main() -> None:
@@ -60,10 +76,9 @@ def main() -> None:
     add_threads(parser)
     args = parser.parse_args()
     torch.set_num_threads(args.threads)
-    data = SessionData(test_file=args.test_file, sequences_file=args.sequences_file,
-                       catalog_file=args.catalog, items_file=args.items)
-    result = evaluate(restore(args.checkpoint, data.catalog, data=data),
-                      data, args.beam_width, args.batch_size)
+    catalog = Catalog.load(args.catalog)
+    data = load_evaluation_data(catalog, args.test_file, args.items)
+    result = evaluate(restore(args.checkpoint, catalog), data, args.beam_width, args.batch_size)
     print(json.dumps(result, indent=2, allow_nan=False))
 
 

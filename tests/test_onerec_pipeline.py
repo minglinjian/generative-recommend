@@ -9,10 +9,10 @@ from common.json_io import read_lines, write_lines
 from common.samples import Split
 from onerec import evaluate, export
 from onerec.cli import DATA, DEFAULT_MIN_REWARD, training_parser
-from onerec.data.dataset import SessionData, encode_lists
+from onerec.data.dataset import encode_lists, load_sessions
 from onerec.data.prepare import prepare
-from onerec.epoch import run_epoch
-from onerec.experiment import REWARD, restore
+from onerec.train import validate
+from onerec.checkpoint import REWARD, restore
 from onerec.generation import Generator
 from onerec.v1 import train
 from onerec.v1.alignment import train as align
@@ -30,10 +30,10 @@ def test_training_defaults_and_help(tmp_path):
     args = parser.parse_args(['--output-dir', str(tmp_path)])
     assert args.train_file == DATA / f'{Split.TRAIN}.txt'
     assert args.validation_file == DATA / f'{Split.VALIDATION}.txt'
-    assert args.sequences_file == DATA / 'sequences.txt'
-    assert args.catalog == DATA / 'catalog.json'
+    assert not hasattr(args, 'sequences_file')
+    assert not hasattr(args, 'catalog')
     help_text = parser.format_help()
-    assert '训练请求' in help_text and str(args.train_file) in help_text
+    assert '训练样本' in help_text and str(args.train_file) in help_text
     assert '--test-file' not in help_text and '--data-dir' not in help_text
 
 
@@ -49,21 +49,28 @@ def test_pipeline(tmp_path, monkeypatch, capsys):
     directory = tmp_path / 'data'
     prepare(directory, tmp_path / 'catalog.json', tmp_path / 'items.txt', users=4, sessions=6, session_size=2)
     # 改名后仍须读取明确指定的文件，不能悄悄回到目录下的默认文件。
-    sequences = (directory / 'sequences.txt').rename(directory / 'histories.txt')
+    assert not (directory / 'sequences.txt').exists()
     catalog_file = (directory / 'catalog.json').rename(directory / 'mapping.json')
-    train_file = (directory / f'{Split.TRAIN}.txt').rename(tmp_path / 'requests.txt')
+    train_file = (directory / f'{Split.TRAIN}.txt').rename(directory / 'requests.txt')
     validation = directory / f'{Split.VALIDATION}.txt'
-    inputs = dict(sequences_file=sequences, catalog_file=catalog_file,
-                  train_file=train_file, validation_file=validation)
-    data = SessionData(**inputs)
-    assert set(data.references) == {Split.TRAIN, Split.VALIDATION}
-    shared = ['--sequences-file', sequences, '--catalog', catalog_file]
-    common = [*shared, '--train-file', train_file, '--validation-file', validation, '--epochs', 1]
+    exposure_file = directory / 'requests_train.txt'
+    training_rows = load_sessions(exposure_file)
+    size = len(training_rows[0]['target'])
+    # 监督、奖励与偏好训练使用独立文件，模拟曝光也不依赖清单。
+    manifest = (directory / 'meta.txt').rename(tmp_path / 'simulation-meta.txt')
+    shared = ['--catalog', catalog_file]
+    common = ['--train-file', train_file, '--validation-file', validation, '--epochs', 1]
     model = tmp_path / 'moe'
     rm = tmp_path / 'reward'
     aligned = tmp_path / 'aligned'
-    run(train, *common, '--output-dir', model, '--experts', 3, '--top-k', 2)
-    run(reward, *common, '--output-dir', rm)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('训练期间不得从原始曝光重新构造会话')
+
+    with monkeypatch.context() as patch:
+        patch.setattr('onerec.data.dataset.build_sample', forbidden)
+        patch.setattr(Catalog, 'encode_history', forbidden)
+        run(train, *common, '--output-dir', model, '--experts', 3, '--top-k', 2)
+        run(reward, *common, '--train-file', directory / 'reward_train.txt', '--output-dir', rm)
     with pytest.raises(ValueError, match='任务'):
         restore(rm / 'best.pt', catalog)
     original = (model / 'best.pt').read_bytes()
@@ -84,7 +91,7 @@ def test_pipeline(tmp_path, monkeypatch, capsys):
         return metrics
 
     monkeypatch.setattr(align, 'align_epoch', verify_epoch)
-    options = [*common, '--output-dir', aligned, '--checkpoint', model / 'best.pt',
+    options = [*common, *shared, '--exposures-file', exposure_file, '--output-dir', aligned, '--checkpoint', model / 'best.pt',
                '--reward', rm / 'best.pt', '--rounds', 2, '--epochs', 2]
     with pytest.raises(ValueError, match='DPO 权重'):
         run(align, *options, '--dpo-weight', 'nan')
@@ -93,8 +100,10 @@ def test_pipeline(tmp_path, monkeypatch, capsys):
     assert len(records) == len(snapshots) == 4
     # 首批 NTP 应与同一权重在真实监督会话上计算的交叉熵一致。
     initial = restore(model / 'best.pt', catalog)
-    sessions = data.supervised(initial.config['max_history'], DEFAULT_MIN_REWARD)
-    expected = run_epoch(initial, catalog, [list(sessions)])
+    sessions = read_lines(train_file)
+    assert len(sessions) == sum(r['reward'] >= DEFAULT_MIN_REWARD for r in training_rows)
+    assert all('reward' not in row and 'context' not in row for row in sessions)
+    expected = validate(initial, [sessions])
     assert records[0]['ntp_loss'] == pytest.approx(expected['token_ce'])
     assert any(not torch.equal(snapshots[0][k], snapshots[2][k]) for k in snapshots[0])
     for index, record in enumerate(records):
@@ -107,8 +116,8 @@ def test_pipeline(tmp_path, monkeypatch, capsys):
         assert record['ntp_loss'] > 0
         assert record['loss'] == pytest.approx(record['ntp_loss'] + 0.3 * record['dpo_loss'])
     assert (model / 'best.pt').read_bytes() == original
-    training = {r['session_id']: r for r in data.examples(Split.TRAIN, initial.config['max_history'])}
-    scorer = restore(rm / 'best.pt', catalog, REWARD, data)
+    training = {r['session_id']: r for r in training_rows}
+    scorer = restore(rm / 'best.pt', catalog, REWARD)
     for iteration in (1, 2):
         pairs = read_lines(aligned / f'pairs_{iteration}.txt')
         assert pairs and all(p['session_id'] in training and p['chosen'] != p['rejected']
@@ -135,15 +144,16 @@ def test_pipeline(tmp_path, monkeypatch, capsys):
         torch.save(state, invalid)
         with pytest.raises(ValueError, match='架构'):
             restore(invalid, catalog)
+    simulation = [*shared, '--simulation-dir', directory]
     preview = tmp_path / 'preview'
     with pytest.raises(ValueError, match='V2'):
-        run(check_rewards, *shared, '--checkpoint', model / 'best.pt', '--output-dir', preview)
+        run(check_rewards, *simulation, '--checkpoint', model / 'best.pt', '--output-dir', preview)
     with pytest.raises(ValueError, match='V1'):
         run(align, *options, '--checkpoint', v2 / 'best.pt')
     before = (v2 / 'best.pt').read_bytes()
-    run(check_rewards, *shared, '--checkpoint', v2 / 'best.pt', '--output-dir', preview)
+    run(check_rewards, *simulation, '--checkpoint', v2 / 'best.pt', '--output-dir', preview)
     assert before == (v2 / 'best.pt').read_bytes()
-    run(gbpo, *common, '--checkpoint', v2 / 'best.pt', '--output-dir', policy, '--updates', 2, '--epochs', 3)
+    run(gbpo, *simulation, '--validation-file', validation, '--checkpoint', v2 / 'best.pt', '--output-dir', policy, '--updates', 2, '--epochs', 3)
     trained = restore(policy / 'best.pt', catalog)
     assert isinstance(trained, OneRecV2)
     assert torch.equal(trained.blocks[0].ffn.bias, torch.load(
@@ -154,7 +164,7 @@ def test_pipeline(tmp_path, monkeypatch, capsys):
     values = [v for row in exposures for v in row['advantages']]
     assert counts == dict(users=len(exposures), videos=len(values), positive=values.count(1),
                           negative=values.count(-1), neutral=values.count(0))
-    rules = data.metadata['rules']
+    rules = read_lines(manifest)[0]['metadata']['rules']
     sessions = read_lines(directory / 'sessions.txt')
     assert len(exposures) == 4
     for row in exposures:
@@ -162,7 +172,7 @@ def test_pipeline(tmp_path, monkeypatch, capsys):
                    and r['mature_at'] <= rules['cutoffs'][0]
                    for v in r['videos'] if v['watch'] >= rules['skip_seconds']]
         assert row['history'] == history[-trained.config['max_history']:]
-        assert len(row['old']) == len(row['videos']) == data.size
+        assert len(row['old']) == len(row['videos']) == size
     rounds = read_lines(policy / 'history.jsonl')
     # 小批量分位数可能并列。没有有效优势的批次不得触发 AdamW 或路由偏置更新。
     assert any(r['updates'] for r in rounds)
@@ -170,13 +180,11 @@ def test_pipeline(tmp_path, monkeypatch, capsys):
         assert record['updates'] == (2 if record['positive'] + record['negative'] else 0)
     for first, second in zip(exposures, read_lines(policy / 'exposures-2.jsonl')):
         assert second['context']['timestamp'] > first['context']['timestamp']
-        recent = second['context']['short'][-data.size:]
+        recent = second['context']['short'][-size:]
         assert [e['item_id'] for e in recent] == [v['item_id'] for v in first['videos']]
     run(export, '--catalog', catalog_file, '--checkpoint', policy / 'best.pt',
         '--request', directory / 'request.txt')
-    test = SessionData(sequences_file=sequences, catalog_file=catalog_file,
-                       test_file=directory / f'{Split.TEST}.txt')
-    row = test.examples(Split.TEST, trained.config['max_history'])[0]
+    row = load_sessions(directory / f'{Split.TEST}.txt')[0]
     expected_lists = Generator(trained, catalog).recommend([row['history']], contexts=[row['context']])
     assert json.loads(capsys.readouterr().out)['recommendations'] == expected_lists[0]
     assert (model / 'best.pt').read_bytes() == original
@@ -188,7 +196,6 @@ def test_pipeline(tmp_path, monkeypatch, capsys):
     run(export, '--catalog', catalog_file, '--checkpoint', aligned / 'best.pt',
         '--history', 10, 30, '--filter-history')
     assert not set(json.loads(capsys.readouterr().out)['recommendations'][0]['items']) & {10, 30}
-    # 准备完成后，训练只依赖样本、序列、清单与目录。
+    # 准备完成后，训练只依赖样本、清单与目录。
     (directory / 'sessions.txt').rename(tmp_path / 'raw.txt')
-    prepared = SessionData(**inputs)
-    assert prepared.references[Split.TRAIN] == data.references[Split.TRAIN]
+    assert load_sessions(exposure_file) == training_rows

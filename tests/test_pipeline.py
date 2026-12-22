@@ -24,7 +24,8 @@ def trained(tmp_path_factory):
 def test_training_checkpoint_and_metrics(trained):
     path, summary = trained
     checkpoint = torch.load(path / 'run' / 'best.pt', weights_only=True)
-    expected_mean, expected_std = fit_standardizer(load_prepared_items(path / 'data')[0]['train']['embeddings'])
+    expected_mean, expected_std = fit_standardizer(
+        load_items(path / 'data/items.txt')['embeddings'][load_prepared_items(path / 'data')[0]['train']['item_ids']])
     torch.testing.assert_close(checkpoint['mean'], expected_mean)
     torch.testing.assert_close(checkpoint['std'], expected_std)
     history = [json.loads(line) for line in (path / 'run' / 'history.jsonl').read_text().splitlines()]
@@ -34,7 +35,7 @@ def test_training_checkpoint_and_metrics(trained):
     assert summary['best_validation']['reconstruction'] < summary['initial_validation']['reconstruction']
     for row in history:
         assert all(torch.isfinite(torch.tensor(list(row[split].values()))).all() for split in ('train', 'validation'))
-    assert summary['num_train'] == 256 and summary['num_validation'] == 32 and summary['num_test'] == 32
+    assert summary['num_train'] == 256 and summary['num_validation'] == 32 and 'num_test' not in summary
 
 
 def test_encoding_roundtrip_batching_and_state(trained, tmp_path):

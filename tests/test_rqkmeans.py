@@ -55,7 +55,9 @@ def test_pipeline(tmp_path):
     out = tmp_path / 'fit'
     train(source, out, codebook_size=4, num_codebooks=2, iterations=5)
     model, state = load_model(out / 'model.pt')
-    assert torch.allclose(state['mean'], data['train']['embeddings'].mean(0))
+    from common.items.dataset import load_items
+    raw = load_items(source / 'items.txt')['embeddings'][data['train']['item_ids']]
+    torch.testing.assert_close(state['mean'], raw.mean(0))
     export(out / 'model.pt', source / 'items.txt', tmp_path / 'export', batch_size=7)
     catalog = Catalog.load(tmp_path / 'export' / 'catalog.json')
     assert len(catalog.item_ids) == 100
@@ -99,7 +101,8 @@ def test_validation_values_do_not_change_fit(tmp_path):
     splits, manifest = load_samples(tmp_path / 'data', 'item_quantization')
     for row in splits['validation'] + splits['test']:
         row['embedding'] = [v + 100 for v in row['embedding']]
-    save_samples(tmp_path / 'changed', 'item_quantization', splits, manifest['metadata'])
+    save_samples(tmp_path / 'changed', 'item_quantization', splits, manifest['metadata'],
+                 input_config=load_prepared_items(tmp_path / 'data')[1])
     train(tmp_path / 'changed', tmp_path / 'b', codebook_size=4, iterations=3)
     a, _ = load_model(tmp_path / 'a' / 'model.pt')
     b, _ = load_model(tmp_path / 'b' / 'model.pt')

@@ -49,12 +49,10 @@ python3 -m hstu.retrieval.data.prepare \
 python3 -m hstu.retrieval.train \
   --train-file artifacts/hstu/retrieval/data/train.txt \
   --validation-file artifacts/hstu/retrieval/data/validation.txt \
-  --test-file artifacts/hstu/retrieval/data/test.txt \
-  --sequences-file artifacts/hstu/retrieval/data/sequences.txt \
-  --output-dir artifacts/hstu/retrieval/model --max-history 20 --epochs 3
+  --output-dir artifacts/hstu/retrieval/model --epochs 3
 ```
 
-在 `model/summary.json` 的 `history` 中找出验证集 `cross_entropy` 最低的一轮，核对 `best_epoch`。程序重载这一轮的权重，最终结果写入 `test`。本模块的 `evaluate.py` 是训练内部评估函数，没有独立评估 CLI，不要套用排序模块的评估命令。MRR 是目标排名倒数的平均值，越高表示目标通常越靠前。
+在 `model/summary.json` 的 `history` 中找出验证集 `cross_entropy` 最低的一轮，核对 `best_epoch`。第 3 步用最佳权重独立评估。MRR 是目标排名倒数的平均值。
 
 ### 3. 导出用户和商品向量
 
@@ -62,6 +60,7 @@ python3 -m hstu.retrieval.train \
 python3 -m hstu.retrieval.export --checkpoint artifacts/hstu/retrieval/model/best.pt \
   --requests examples/hstu/retrieval/user_snapshots.txt \
   --output-dir artifacts/hstu/retrieval/output
+python3 -m hstu.retrieval.evaluate --checkpoint artifacts/hstu/retrieval/model/best.pt --test-file artifacts/hstu/retrieval/data/test.txt > artifacts/hstu/retrieval/output/evaluation.json
 ```
 
 训练输出 `best.pt` 和 `summary.json`。导出输出 `vectors.pt`，包含 `user_vectors`、`item_vectors` 两个 CPU 张量；`metadata.json` 给出对应行的用户快照与商品 ID、模型文件 SHA-256、商品映射指纹、维度和归一化约定。商品向量排除 padding。二者来自同一 checkpoint，点积除以 temperature 即训练 logits；向量本身不携带温度。
@@ -84,8 +83,8 @@ python3 -m hstu.retrieval.export --checkpoint artifacts/hstu/retrieval/model/bes
 
 ## 调整历史长度
 
-`--max-history` 默认取最近 20 条事件。要改变历史长度，复用准备数据，在第 2 步设置新长度并重新训练，第 3 步改用新的权重和输出目录。更多选项见 `python3 -m hstu.retrieval.train --help`。
+准备阶段用 `--max-history` 指定历史长度，默认取最近 20 条事件。修改后重新准备数据并更新后续输入路径。
 
-要核对训练时可见的事件，按[动态样本调试](../../common/README.md#动态样本调试)查看样本，把示例的 `max_history` 改为当前模型的值。
+要核对训练时可见的事件，按[查看训练样本](../../common/README.md#查看训练样本)查看样本。
 
-当前完整序列和目标引用仍驻留内存，历史张量按需生成。
+当前所选切分的样本驻留内存，历史张量按需生成。

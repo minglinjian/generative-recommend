@@ -7,7 +7,7 @@ import torch
 
 from common.cli import TIGER, add_sample_files, evaluation_files, parser_for
 from common.samples import Split
-from tiger.data.schema import HistoryTarget
+from tiger.data.schema import TargetExample
 from tiger.generation import Generator
 from tiger.metrics import ranking_metrics
 
@@ -17,7 +17,7 @@ from .export import load_recommender
 
 def evaluate_model(
     generator: Generator,
-    examples: Sequence[HistoryTarget],
+    examples: Sequence[TargetExample],
     batch_size: int = 32,
     beam_width: int = 20,
 ) -> dict[str, float]:
@@ -34,9 +34,9 @@ def evaluate_model(
     predictions: list[list[int]] = []
     for start in range(0, len(examples), batch_size):
         batch = examples[start:start + batch_size]
-        rows = generator.recommend([history for history, _ in batch], top_k=10, beam_width=beam_width)
+        rows = generator.recommend_encoded([row['source'] for row in batch], top_k=10, beam_width=beam_width)
         predictions.extend([row['item_id'] for row in candidates] for candidates in rows)
-    return ranking_metrics(predictions, [target for _, target in examples], generator.catalog.item_ids)
+    return ranking_metrics(predictions, [row['target'] for row in examples], generator.catalog.item_ids)
 
 
 def main() -> None:
@@ -45,7 +45,7 @@ def main() -> None:
     parser.add_argument('--checkpoint', type=Path, default=TIGER / 'model/best.pt', help='推荐模型 best.pt')
     parser.add_argument('--catalog', type=Path, default=TIGER / 'model/catalog.json',
                         help='对应的 catalog.json')
-    add_sample_files(parser, TIGER, sequences=True, splits=(Split.VALIDATION, Split.TEST))
+    add_sample_files(parser, TIGER, splits=(Split.VALIDATION, Split.TEST))
     parser.add_argument('--split', choices=[Split.VALIDATION, Split.TEST], default=Split.TEST,
                         help='选择计算指标的切分')
     parser.add_argument('--batch-size', type=int, default=32, help='评估批量大小')
@@ -58,18 +58,18 @@ def main() -> None:
     torch.set_num_threads(args.threads)
     generator, state = load_recommender(args.checkpoint, args.catalog, args.device)
     beam_width = args.beam_width if args.beam_width is not None else state['training_config']['beam_width']
-    splits, catalog, manifest = load_data(
-        args.sequences_file.parent, state['model_config']['max_history'], catalog_file=args.catalog,
-        split_files=evaluation_files(args),
-        sequences_file=args.sequences_file)
+    files = evaluation_files(args)
+    splits, catalog, inputs = load_data(
+        files[args.split].parent, catalog_file=args.catalog,
+        split_files=files)
     if catalog.fingerprint != generator.catalog.fingerprint:
         raise ValueError('评估商品目录与模型不一致')
     examples = splits[args.split]
-    baseline = manifest['metadata']['baseline']
+    baseline = inputs['baseline']
     result = dict(beam_width=beam_width,
                   model=evaluate_model(generator, examples, args.batch_size, beam_width),
                   popularity=ranking_metrics([baseline] * len(examples),
-                                             [target for _, target in examples], generator.catalog.item_ids))
+                                             [row['target'] for row in examples], generator.catalog.item_ids))
     print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
 
 

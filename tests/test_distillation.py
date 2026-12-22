@@ -10,7 +10,7 @@ from common.samples import Split
 from distillation.epoch import train_epoch
 from mtgr.data.prepare import prepare
 from mtgr.model import MTGRRanker
-from tests.test_mtgr import prepared
+from tests.test_mtgr import first_request, prepared
 from mtgr.data.dataset import load_data, collate_windows, MODEL_INPUTS
 from mtgr.features import fit_features
 from mtgr.train import train as train_teacher
@@ -60,7 +60,7 @@ def test_relation_without_mature_labels(prepared, tmp_path, candidates, weight, 
     prepare(source, directory, window_seconds=10, requests=path)
     datasets, index, _ = load_data(directory)
     training = datasets[Split.TRAIN]
-    position = next(i for i, window in enumerate(training.windows) if window[0]['timestamp'] == 299)
+    position = next(i for i, window in enumerate(training.windows) if window['tokens'][-1]['timestamps'] == 299)
     batch = collate_windows([training[position]])
     assert not batch['mask'].any()
     features = fit_features(training)
@@ -118,12 +118,10 @@ def test_training_and_independent_reload(prepared, tmp_path, method, metric):
 
     if method == 'none':
         evaluated = subprocess.run([sys.executable, '-m', 'din.evaluate', '--checkpoint',
-                                    str(output / 'best.pt'), '--test-file', str(prepared / 'test.txt'),
-                                    '--sequences-file', str(prepared / 'sequences.txt')],
+                                    str(output / 'best.pt'), '--test-file', str(prepared / 'test.txt')],
                                    check=True, capture_output=True, text=True)
-        assert json.loads(evaluated.stdout)['loss'] == result['test']['loss']
-        request = dict(datasets['test'].windows[0][0])
-        request['history'] = datasets['test'].sequences[request['user_id']][:request['history_end']]
+        assert json.loads(evaluated.stdout)['loss'] > 0 and 'test' not in result
+        request = first_request(prepared, Split.TEST)
         request_path = tmp_path / 'request.txt'
         request_path.write_text(json.dumps(request)+'\n')
         exported = subprocess.run([sys.executable, '-m', 'din.export', '--checkpoint',

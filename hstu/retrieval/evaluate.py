@@ -30,3 +30,26 @@ def evaluate(model: HSTURetriever, loader: DataLoader) -> dict[str, float]:
     if not count:
         raise ValueError('评估切分没有点击')
     return dict(cross_entropy=total/count, mrr=reciprocal/count)
+
+
+def main() -> None:
+    import json
+    from pathlib import Path
+    from common.cli import parser_for
+
+    parser = parser_for('使用保存的权重独立评估留出样本')
+    parser.add_argument('--checkpoint', type=Path, required=True, help='模型权重')
+    parser.add_argument('--test-file', type=Path, required=True, help='测试样本')
+    args = parser.parse_args()
+    from common.samples import Split
+    from .data.dataset import collate, load_data
+    from .export import load_model
+    model, state = load_model(args.checkpoint)
+    datasets, _, _ = load_data(args.test_file.parent, split_files={Split.TEST: args.test_file})
+    loader = DataLoader(datasets[Split.TEST], batch_size=state['training_config']['batch_size'], collate_fn=collate)
+    result = evaluate(model, loader)
+    print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
+
+
+if __name__ == '__main__':
+    main()

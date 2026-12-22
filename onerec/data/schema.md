@@ -9,24 +9,36 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 默认模拟 32 个用户，每位用户 28 次请求，每屏 5 条视频。以全量脚本生成的第一条测试请求为例。
 
 1. 在 `test.txt` 读取用户 0 的会话 27。请求时间为 13770 秒，`history_end` 为 135。
-2. 从 `users.txt` 取该用户画像，从 `sequences.txt` 取 `sequence[:135]`，逐条满足 `mature_at <= timestamp_of_request`。短期分支使用 `sequence[115:135]`，长期分支从 `sequence[:115]` 取最后至多 100 条有效行为。
-3. 当前展示的 5 条视频位于 `sequence[135:140]`，它们的反馈只能用于本次标签和未来请求。准备程序把本次请求可见的输入单独保存到 `request.txt`，可用 `onerec.export --request` 重放。
+2. 直接查看同一行的 `history` 和 `context`。准备时仅使用请求前已成熟的 135 条曝光，最近 20 条进入短期窗口，更早的曝光中至多保留 100 条有效行为。
+3. 当前展示的 5 条视频记录在 `target` 中，它们的反馈只能用于本次标签和未来请求。准备程序把本次请求可见的输入单独保存到 `request.txt`，可用 `onerec.export --request` 重放。
 
 ## train.txt、validation.txt、test.txt
 
-三个文件每行对应一次请求，字段相同。训练集用于更新参数，验证集用于选模，测试集用于最终评估。每个阶段只加载指定的切分。
+`train.txt` 每行是一条达到 `--min-reward` 的监督样本。`user_id` 标识用户，`history_tokens` 保存历史商品的 SID 序列，`profile` 是按字段顺序排列的画像，`short` 和 `long` 每行拼接商品码和行为特征。`inputs` 在每件商品前插入起始标记，`labels` 在商品间插入忽略位。两者长度相同。
+
+`config.txt` 提供词表大小、SID 长度、列表长度、历史窗口和目录指纹。训练只需将输入和标签转为张量并补齐变长序列。`validation.txt` 和 `test.txt` 保留全部有效请求，额外包含真实曝光、反馈和未展平的商品码 `codes`，用于选模和独立评估。
+
+| 其他训练文件 | 内容和用途 |
+|---|---|
+| `reward_train.txt` | 全部训练曝光的编码特征、`codes` 和 `reward`，用于奖励预测 |
+| `requests_train.txt` | 全部训练请求的历史、上下文和曝光信息，供 V1 按当前策略生成偏好对 |
+| `tiger_train.txt` | 每件目标商品一行，用于单商品对照 |
+
+以下字段见 `requests_train.txt` 和两个留出切分。
 
 | 字段 | 类型 | 含义与用途 |
 |---|---|---|
-| `user_id` | 整数 | 关联 `sequences.txt` 中的用户 |
+| `user_id` | 整数 | 请求所属用户 |
 | `session_id` | 整数 | 全局唯一的请求 ID，关联 `sessions.txt` |
 | `timestamp` | 整数 | 请求开始时间，用于计算注册天数与行为时距 |
 | `history_end` | 整数 | 请求前可用的历史条数，也是切片右边界，不含该位置 |
+| `history` | 整数数组 | 最近有效观看的商品 ID，全部跳过时使用最近曝光 |
+| `context` | 对象 | 用户 ID、请求时间、画像分桶、短期曝光、长期行为与跳过阈值 |
 | `target` | 整数数组 | 实际展示的视频 ID，保留展示顺序，长度固定、组内不重复，包含被跳过的视频 |
 | `relevance` | 浮点数数组 | 每项在 0 到 1 之间，位置与 `target` 一一对应。正分项用于计算召回率等指标，分值用于计算 NDCG |
 | `reward` | 浮点数 | 所有逐项分数的算术平均值。生成模型的监督训练和对齐阶段的 NTP 默认筛选奖励至少为 0.4 的样本。奖励模型用全部训练样本预测这个值，偏好对齐从全部训练请求生成候选 |
 
-## users.txt 与 sequences.txt
+## 用户画像与模拟状态
 
 `users.txt` 每个用户一行。导入日志时可用 `--profiles` 指定同格式文件，用户集合须与会话一致且 ID 唯一。未提供画像时，用户 ID 从日志提取，缺失的类别使用 0。静态属性应在首次曝光时已知，不能用全期统计回填。
 
@@ -36,7 +48,11 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 
 年龄段、性别、城市等级和设备类别是教学用类别编号，分别从 1 编到 6、2、5、3。注册时间与曝光使用同一秒级时间轴，模拟起点为 0，负值表示更早注册。注册天数和活跃度在请求时计算。模拟用户的长期兴趣混合个人兴趣和年龄组随机方向，不代表真实人群特征。
 
-`sequences.txt` 每行包含 `user_id` 和 `sequence`。序列按请求时间和屏内展示顺序保存所有曝光，每项包含视频反馈及会话时间。短期窗口包含快速跳过。长期窗口先排除整段短期曝光，再筛选观看达到阈值或点赞的记录。两路按事件互斥，允许同一视频在不同时间重复出现。
+以默认生成的 `artifacts/onerec/shared/data/train.txt` 第一条请求为例，用户 0 的年龄段、性别、城市等级和设备类别为 `[1, 2, 2, 2]`。请求时已注册 963 天，之前有 5 次有效观看。[画像组装代码](dataset.py) 将两项分别分到第 6 桶和第 3 桶。按模型字段顺序拼接后，这条请求对应的 `source.profile` 行是 `[1, 2, 2, 2, 6, 3]`。
+
+`simulator.txt` 仅在模拟数据中生成，每行保存一位用户的静态画像 `profile` 和训练截止时已成熟的曝光 `events`。V2 模拟器用它初始化用户。监督训练直接读取样本中的上下文。
+
+短期窗口包含快速跳过。长期窗口先排除整段短期曝光，再筛选观看达到阈值或点赞的记录。两路按事件互斥，允许同一视频在不同时间重复出现。
 
 `request.txt` 每行结构如下。推理入口一次接收一行，`events` 只放已成熟的历史，按时间从早到晚提供。注册时间和静态类别可缺省。
 
@@ -86,19 +102,19 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 
 ## meta.txt
 
-整个文件只有一行。读取其他目录的数据时，程序从 `--sequences-file` 所在目录定位这份清单。
+准备目录中的离线清单只有一行，训练无需读取。
 
 | 字段 | 含义 |
 |---|---|
 | `version`、`task` | 样本协议版本和任务标识，本模块任务为 `onerec_context` |
-| `counts`、`fingerprints` | 按切分记录样本条数和内容指纹。默认训练、验证、测试分别为 800、32、32 条 |
+| `counts`、`fingerprints` | 按切分记录样本条数和内容指纹。默认训练、验证、测试分别为 667、32、32 条。奖励模型另有 800 条全量训练曝光 |
 | `metadata.users`、`metadata.windows` | 用户画像指纹、长短期窗口上限与跳过阈值 |
 | `metadata.rules.size`、`cutoffs` | 每次展示的视频数和三个切分依次结束的时间（秒） |
 | `metadata.rules.weights` | `watch`、`completion`、`like`、`skip` 的权重，其中 `skip` 对未跳过的视频加分 |
 | `metadata.rules.duration_cap`、`skip_seconds` | 观看时长归一化上限和未跳过阈值（秒） |
 | `metadata.simulation` | 模拟用户数 `users`、每人请求数 `sessions` 和随机种子 `seed`，导入日志时为 `null` |
 | `metadata.catalog`、`sessions`、`items` | 语义目录、原始会话和商品向量的内容指纹 |
-| `metadata.storage`、`sequences_count`、`sequences_fingerprint` | 序列存储格式、用户序列条数和序列内容指纹 |
+| `metadata.storage`、`metadata.max_history`、`metadata.simulator` | 样本存储格式、商品历史上限和可选的模拟初始状态指纹 |
 
 ## 对齐阶段的 pairs_*.txt
 

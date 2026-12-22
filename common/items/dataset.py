@@ -4,7 +4,7 @@ from typing import Optional, cast
 
 import torch
 
-from common.schema import FilePath, ItemRow, ItemTensors, Manifest, SplitFiles
+from common.schema import FilePath, ItemRow, ItemTensors, JsonRow, SplitFiles
 
 
 def load_items(path: FilePath) -> ItemTensors:
@@ -31,14 +31,14 @@ def load_prepared_items(
     directory: FilePath,
     *,
     split_files: Optional[SplitFiles] = None,
-) -> tuple[dict[str, ItemTensors], Manifest]:
+) -> tuple[dict[str, ItemTensors], JsonRow]:
     """量化算法共享样本协议，按切分分别构建商品张量。
 
-    :param directory: 保存样本清单及关联文件的目录。
+    :param directory: 保存输入配置及关联文件的目录。
     :param split_files: 可选，只读取映射中列出的切分，省略整个映射时读取目录中的全部切分。
-    :return: 按切分名组织的商品张量与原始清单。
+    :return: 按切分名组织的商品张量与输入配置。
     """
-    from common.samples import load_samples
-    splits, manifest = load_samples(directory, 'item_quantization', split_files=split_files)
+    from common.samples import load_inputs
+    splits, config = load_inputs(directory, split_files)
     parts = {s: items_from_rows(cast(list[ItemRow], rows)) for s, rows in splits.items()}
-    return parts, manifest
+    return parts, config

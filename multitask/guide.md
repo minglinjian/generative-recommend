@@ -33,15 +33,15 @@ python3 -m multitask.data.prepare --output-dir artifacts/multitask/data --mode m
 python3 -m multitask.train \
   --train-file artifacts/multitask/data/train.txt \
   --validation-file artifacts/multitask/data/validation.txt \
-  --test-file artifacts/multitask/data/test.txt \
   --output-dir artifacts/multitask/pcgrad --method "pcgrad" --epochs 10
 ```
 
-在 `artifacts/multitask/pcgrad/summary.json` 检查最佳轮次和各任务测试指标。
+在 `artifacts/multitask/pcgrad/summary.json` 检查最佳轮次和各任务验证指标。
 
 ### 3. 导出测试样本预测
 
 ```bash
+python3 -m multitask.evaluate --checkpoint artifacts/multitask/pcgrad/best.pt --test-file artifacts/multitask/data/test.txt > artifacts/multitask/pcgrad/evaluation.json
 python3 -m multitask.export --checkpoint artifacts/multitask/pcgrad/best.pt \
   --source artifacts/multitask/data/test.txt \
   --output artifacts/multitask/predictions.txt
@@ -58,8 +58,8 @@ for method in equal uwl dwa gradnorm mgda; do
   python3 -m multitask.train \
     --train-file artifacts/multitask/data/train.txt \
     --validation-file artifacts/multitask/data/validation.txt \
-    --test-file artifacts/multitask/data/test.txt \
     --output-dir artifacts/multitask/$method --method "$method" --epochs 10
+  python3 -m multitask.evaluate --checkpoint artifacts/multitask/$method/best.pt --test-file artifacts/multitask/data/test.txt > artifacts/multitask/$method/evaluation.json
 done
 ```
 
@@ -67,9 +67,9 @@ done
 
 ## 怎样读日志
 
-`history.jsonl` 每轮保存训练损失、验证损失与指标、应用权重的样本加权均值、原始共享梯度范数均值、原始梯度负余弦任务对比例，以及 MGDA 最大对偶间隙。零梯度对不计为冲突，但包含在任务对分母中。`best.pt` 保存模型、策略状态、配置和数据清单；目前仅支持推理加载，不提供断点续训入口。
+`history.jsonl` 每轮保存训练损失、验证损失与指标、应用权重的样本加权均值、原始共享梯度范数均值、原始梯度负余弦任务对比例，以及 MGDA 最大对偶间隙。零梯度对不计为冲突，但包含在任务对分母中。`best.pt` 保存模型、策略状态、配置和任务类型；目前仅支持推理加载，不提供断点续训入口。
 
-选模时的归一化只用于比较轮次，避免尺度较大的回归损失主导选择。相同种子固定模型初始化和批次顺序，PCGrad 随机数流独立。`summary.json` 保存最佳轮次、验证报告、独立测试报告与清单。分类报告 accuracy，回归报告 RMSE；不同任务指标不直接相加。
+选模时的归一化只用于比较轮次，避免尺度较大的回归损失主导选择。相同种子固定模型初始化和批次顺序，PCGrad 随机数流独立。`summary.json` 保存最佳轮次与验证报告，各策略的独立测试报告保存在 `evaluation.json`。分类报告 accuracy，回归报告 RMSE；不同任务指标不直接相加。
 
 ## 调整模拟任务
 

@@ -32,6 +32,6 @@
 
 ## meta.txt
 
-清单位于训练文件同目录。`counts` 和 `fingerprints` 按切分记录条数和内容指纹。`metadata` 的 `task_types` 决定每列标签对应的损失，`mode` 是任务组合，`input_dim` 是特征维度。不要仅凭某行数值判断任务类型。
+训练从同目录的 `config.txt` 读取 `task_types`。`meta.txt` 仅用于离线检查。`counts` 和 `fingerprints` 按切分记录条数和内容指纹。`metadata` 的 `task_types` 决定每列标签对应的损失，`mode` 是任务组合，`input_dim` 是特征维度。不要仅凭某行数值判断任务类型。
 
 模拟参数中，`seed` 控制随机生成和打乱，`correlation` 控制共享信号混合权重，`noise` 控制噪声强度。仅当第三个任务为回归时，`scale` 才放大该列的目标。

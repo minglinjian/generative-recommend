@@ -1,127 +1,100 @@
-"""加载会话样本，并将整条列表转换为右移的解码输入和监督目标。"""
-from collections.abc import Mapping, Sequence
+"""读取会话样本并按批转换为模型输入。"""
+from bisect import bisect_right
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Optional, Union, cast, overload
+from typing import Any, Optional, TypeVar, Union, cast, overload
 
 import torch
 from torch import Tensor
 from torch.nn.utils.rnn import pad_sequence
 
-from common.items.dataset import load_items
-from common.json_io import fingerprint, read_lines
-from common.samples import Split
+from common.json_io import read_lines
 from common.schema import ItemId
-from common.sequences import load_sequence_samples
 from common.validation import integer
 from semantic_ids.catalog import Catalog
 from semantic_ids.vocabulary import Vocabulary
 
-from ..features.context import Source, collate
-from ..features.schema import USERS_FILE, FeatureConfig, split_context
-from .schema import TASK, CandidateList, Event, Preference, SessionExample, SessionSample, SessionSplits, UserContext
+from ..features.context import FeatureBatch, Source
+from ..features.schema import (
+    ACTIVITY, BEHAVIOR_SIZES, CATEGORIES, DAY, PROFILE_FIELDS, REGISTRATION,
+    FeatureConfig, behavior_fields, validate_profile,
+)
+from .schema import (
+    CHOSEN, REJECTED, CandidateList, Event, Preference, Profile, SessionExample,
+    SessionInput, SessionSample, UserContext,
+)
+
+Batch = tuple[Source, Tensor, Tensor]
+T = TypeVar('T')
 
 
-class SessionExamples(Sequence[SessionExample]):
-    """只展开当前请求的成熟前缀，商品历史供 TIGER 和消融实验使用。"""
-    def __init__(self, data: 'SessionData', rows: Sequence[SessionSample], max_history: int) -> None:
-        self.data = data
-        self.rows = rows
-        self.limit = integer(max_history, '最大历史', 1)
-
-    def __len__(self) -> int:
-        return len(self.rows)
-
-    @overload
-    def __getitem__(self, index: int) -> SessionExample: ...
-
-    @overload
-    def __getitem__(self, index: slice) -> list[SessionExample]: ...
-
-    def __getitem__(self, index: Union[int, slice]) -> Union[SessionExample, list[SessionExample]]:
-        if isinstance(index, slice):
-            return [self[i] for i in range(*index.indices(len(self)))]
-        row = self.rows[index]
-        user = row['user_id']
-        events = self.data.sequences[user][:row['history_end']]
-        context = split_context(self.data.users[user], row['timestamp'], events, self.data.windows)
-        history = watched_items(events, self.data.windows['skip_seconds'])
-        return SessionExample(**row, context=context, history=history[-self.limit:])
+def load_sessions(path: Path) -> list[SessionExample]:
+    """一行就是一次带上下文和目标列表的曝光。"""
+    return cast(list[SessionExample], read_lines(path))
 
 
-def watched_items(events: Sequence[Event], skip: int) -> list[int]:
-    """仅历史基线需要非空输入，全部跳过时用最近曝光兜底。"""
-    return [e['item_id'] for e in events if e['watch'] >= skip] or [events[-1]['item_id']]
+@overload
+def build_sample(profile: Profile, timestamp: int, events: Sequence[Event], config: FeatureConfig,
+                 *, max_history: int, row: SessionSample) -> SessionExample: ...
 
 
-class SessionData:
-    def __init__(
-        self,
-        *,
-        sequences_file: Path,
-        catalog_file: Path,
-        train_file: Optional[Path] = None,
-        validation_file: Optional[Path] = None,
-        test_file: Optional[Path] = None,
-        items_file: Optional[Path] = None,
-    ) -> None:
-        """加载准备好的会话样本，只开放显式指定的切分。
-
-        :param sequences_file: 完整曝光序列，同目录须含清单与用户画像。
-        :param catalog_file: 与样本匹配的商品语义目录文件。
-        :param train_file: 可选，需要加载的训练样本文件。
-        :param validation_file: 可选，需要加载的验证样本文件。
-        :param test_file: 可选，需要加载的测试样本文件。
-        :param items_file: 可选，与目录匹配的商品向量文件，用于计算覆盖率和多样性。
-        """
-        directory = sequences_file.parent
-        files = {Split.TRAIN: train_file, Split.VALIDATION: validation_file, Split.TEST: test_file}
-        selected = {split: path for split, path in files.items() if path is not None}
-        self.sequences: dict[int, list[Event]]
-        references, self.sequences, manifest = load_sequence_samples(
-            directory, TASK, split_files=selected, sequences_file=sequences_file)
-        self.references = cast(SessionSplits, references)
-        self.identity = fingerprint(manifest)
-        self.catalog = Catalog.load(catalog_file)
-        meta = manifest['metadata']
-        self.metadata = meta
-        self.windows: FeatureConfig = meta['windows']
-        users = read_lines(directory / USERS_FILE)
-        if fingerprint(users) != meta['users']:
-            raise ValueError('用户画像与样本清单不匹配')
-        self.users = {u['user_id']: u for u in users}
-        if self.catalog.fingerprint != meta['catalog']:
-            raise ValueError('样本与商品目录指纹不匹配')
-        self.size = meta['rules']['size']
-        # 只有列表评估需要向量计算覆盖率和多样性。
-        if items_file is not None:
-            products = load_items(items_file)
-            self.features = dict(zip(products['item_ids'].tolist(), products['embeddings']))
-
-    def supervised(self, max_history: int, min_reward: float) -> SessionExamples:
-        """按整体奖励筛选训练会话，返回按需展开历史的样本视图。
-
-        :param max_history: 每个请求最多保留的最近历史商品数。
-        :param min_reward: 保留会话所需的最低整体奖励，取值在 [0,1]。
-        :raises ValueError: 阈值超出范围或没有符合条件的会话。
-        """
-        if not 0 <= min_reward <= 1:
-            raise ValueError('监督奖励阈值须位于 [0,1]')
-        refs = [r for r in self.references[Split.TRAIN] if r['reward'] >= min_reward]
-        if not refs:
-            raise ValueError('没有达到奖励阈值的训练会话')
-        return SessionExamples(self, refs, max_history)
-
-    def examples(self, split: str, max_history: int) -> SessionExamples:
-        """返回指定切分的会话视图，访问样本时再按最大长度截取历史。
-
-        :param split: 要读取的固定切分名称。
-        :param max_history: 每个请求最多保留的最近历史商品数。
-        """
-        return SessionExamples(self, self.references[split], max_history)
+@overload
+def build_sample(profile: Profile, timestamp: int, events: Sequence[Event], config: FeatureConfig,
+                 *, max_history: Optional[int] = None, row: None = None) -> SessionInput: ...
 
 
-def sources(catalog: Catalog, histories: Sequence[Sequence[ItemId]], max_history: int,
-            contexts: Optional[Sequence[UserContext]] = None) -> Source:
+def build_sample(
+    profile: Profile, timestamp: int, events: Sequence[Event], config: FeatureConfig,
+    *, max_history: Optional[int] = None, row: Optional[SessionSample] = None,
+) -> SessionInput:
+    """组装一次请求。离线传完整序列和标签，推理只传请求前的曝光。"""
+    if row is not None:
+        # history_end 是右开边界，当前曝光和未来反馈不能参与任何特征计算。
+        events = events[:row['history_end']]
+    if not events:
+        raise ValueError('历史曝光不能为空')
+    validate_profile(profile, events[0]['timestamp'])
+    previous = 0
+    for event in events:
+        if not previous <= event['timestamp'] < event['mature_at'] <= timestamp:
+            raise ValueError('历史必须按时间排序且反馈在请求前成熟')
+        previous = event['timestamp']
+
+    # users.txt 提供年龄段、性别、城市等级和设备类别，缺失类别统一用 0。
+    fields = {name: profile.get(name, 0) for name in CATEGORIES}
+
+    # 动态画像只用请求前已成熟的反馈，活跃度按完整历史统计，不能先截短。
+    skip = config['skip_seconds']
+    watched = [event['item_id'] for event in events if event['watch'] >= skip]
+    fields['activity_level'] = 1 + bisect_right(ACTIVITY, len(watched))
+    fields['register_days'] = 0
+    if 'register_timestamp' in profile:
+        days = (timestamp - profile['register_timestamp']) // DAY
+        fields['register_days'] = 1 + bisect_right(REGISTRATION, days)
+
+    # 先切出最近曝光，再从更早的记录筛选长期行为，避免同一事件进入两路。
+    boundary = max(0, len(events) - config['short_limit'])
+    older = [e for e in events[:boundary] if e['watch'] >= skip or e['liked']]
+    context = UserContext(
+        user_id=profile['user_id'], timestamp=timestamp, profile=fields,
+        short=list(events[boundary:]), long=older[-config['long_limit']:], skip_seconds=skip,
+    )
+
+    # 仅历史模式也需要非空输入。全部跳过时用最近曝光兜底，不计入活跃度。
+    history = watched or [events[-1]['item_id']]
+    if max_history is not None:
+        history = history[-max_history:]
+
+    if row is None:
+        return SessionInput(history=history, context=context)
+    # 离线保留原始目标列表、逐项反馈分和会话奖励。
+    return SessionExample(**row, history=history, context=context)
+
+
+def collate_user_features(
+    catalog: Catalog, histories: Sequence[Sequence[ItemId]], max_history: int,
+    contexts: Optional[Sequence[UserContext]] = None,
+) -> Source:
     """先按商品数截断历史，再编码并在右侧补齐。
 
     :param catalog: 商品 ID 与消歧后 SID 的映射及配套词表。
@@ -135,7 +108,22 @@ def sources(catalog: Catalog, histories: Sequence[Sequence[ItemId]], max_history
         return history
     if len(contexts) != len(histories):
         raise ValueError('用户上下文与请求数量不符')
-    return collate(catalog, history, contexts)
+
+    # 整批没有长期行为时也保留特征维度。
+    width = len(catalog.sizes) + len(BEHAVIOR_SIZES)
+
+    def encode(events: list[Event], context: UserContext) -> Tensor:
+        rows = []
+        for event in events:
+            sid = catalog.item_to_sid[event['item_id']]
+            rows.append([*catalog.vocabulary.encode(sid), *behavior_fields(event, context)])
+        return torch.tensor(rows, dtype=torch.long).reshape(-1, width)
+
+    # 显式按模型的字段顺序取值，不能依赖原始画像文件的键顺序。
+    profile = torch.tensor([[c['profile'][key] for key in PROFILE_FIELDS] for c in contexts])
+    short = pad_sequence([encode(c['short'], c) for c in contexts], batch_first=True)
+    long = pad_sequence([encode(c['long'], c) for c in contexts], batch_first=True)
+    return FeatureBatch(history, [c['user_id'] for c in contexts], profile, short, long)
 
 
 def encode_lists(
@@ -156,7 +144,7 @@ def encode_lists(
     if any(('context' in r) != ('context' in rows[0]) for r in rows):
         raise ValueError('同一批次不能混用完整上下文和纯商品历史')
     contexts = [r['context'] for r in rows] if 'context' in rows[0] else None
-    source = sources(catalog, [r['history'] for r in rows], max_history, contexts)
+    source = collate_user_features(catalog, [r['history'] for r in rows], max_history, contexts)
     # 监督样本读 target，偏好样本由调用方选择 chosen 或 rejected。
     records: Sequence[Mapping[str, object]] = rows
     lists = [cast(list[ItemId], row[field]) for row in records]
@@ -172,7 +160,7 @@ def batch(
     rows: Sequence[Union[CandidateList, Preference]],
     max_history: int,
     field: str = 'target',
-) -> tuple[Source, Tensor, Tensor]:
+) -> Batch:
     """返回用户输入、右移输入和目标 [B,T]，T 不含末尾分隔位。
 
     :param catalog: 商品 ID 与消歧后 SID 的映射及配套词表。
@@ -181,8 +169,56 @@ def batch(
     :param field: 可选，要编码的列表字段，监督样本用 target，偏好对用 chosen 或 rejected。
     """
     source, codes = encode_lists(catalog, rows, max_history, field)
+    return decoder_batch(source, codes)
+
+
+def decoder_batch(source: Source, codes: Tensor) -> Batch:
     # 每件商品独立插入已知 BOS，前一件的最后一个码字仍保留在上下文中。
     boundary = torch.full_like(codes[:, :, :1], Vocabulary.bos)
     inputs = torch.cat((boundary, codes), dim=2).flatten(1)
     targets = torch.cat((codes, torch.full_like(boundary, Vocabulary.pad)), dim=2).flatten(1)
     return source, inputs[:, :-1], targets[:, :-1]
+
+
+def feature_batch(rows: Sequence[Mapping[str, Any]]) -> FeatureBatch:
+    """只补齐变长序列。整批长期行为为空时仍需保留列宽。"""
+    # 有效请求至少包含一次成熟曝光，短期序列始终非空。
+    width = len(rows[0]['short'][0])
+
+    def pad(field: str) -> Tensor:
+        return pad_sequence([torch.tensor(row[field], dtype=torch.long).reshape(-1, width)
+                             for row in rows], batch_first=True)
+
+    history = pad_sequence([torch.tensor(row['history_tokens']) for row in rows],
+                           batch_first=True, padding_value=Vocabulary.pad)
+    return FeatureBatch(history, [row['user_id'] for row in rows],
+                        torch.tensor([row['profile'] for row in rows]), pad('short'), pad('long'))
+
+
+def training_batch(rows: Sequence[Mapping[str, Any]]) -> Batch:
+    return (feature_batch(rows), torch.tensor([row['inputs'] for row in rows]),
+            torch.tensor([row['labels'] for row in rows]))
+
+
+def reward_batch(rows: Sequence[Mapping[str, Any]]) -> Batch:
+    return (feature_batch(rows), torch.tensor([row['codes'] for row in rows]),
+            torch.tensor([row['reward'] for row in rows]))
+
+
+def preference_batch(catalog: Catalog, rows: Sequence[Preference], max_history: int) -> tuple[Batch, Batch]:
+    """偏好对的两侧按相同顺序组批，保持请求逐条对应。"""
+    chosen = batch(catalog, rows, max_history, CHOSEN)
+    rejected = batch(catalog, rows, max_history, REJECTED)
+    return chosen, rejected
+
+
+def batches(rows: Sequence[T], size: int) -> Iterator[Sequence[T]]:
+    """按原顺序分批切片，保留末尾不足一批的样本。
+
+    :param rows: 支持切片的有序样本序列。
+    :param size: 每批最多包含的样本数，须为正整数。
+    :yield: 原序列中连续的一批样本。
+    """
+    integer(size, '批量大小', 1)
+    for start in range(0, len(rows), size):
+        yield rows[start:start + size]
