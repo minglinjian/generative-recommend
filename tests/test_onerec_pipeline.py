@@ -7,13 +7,13 @@ import torch
 
 from common.json_io import read_lines, write_lines
 from common.samples import Split
-from onerec import evaluate, export
-from onerec.cli import DATA, DEFAULT_MIN_REWARD, training_parser
+from onerec.eval import evaluate, export
 from onerec.data.dataset import encode_lists, load_sessions
-from onerec.data.prepare import prepare
-from onerec.train import validate
-from onerec.checkpoint import REWARD, restore
-from onerec.generation import Generator
+from onerec.data.prepare import DEFAULT_MIN_REWARD, prepare
+from onerec.training.checkpoint import POLICY, REWARD, VERSION, restore
+from onerec.training.cli import DATA, training_parser
+from onerec.training.supervised import validate
+from onerec.modules.generation import Generator
 from onerec.v1 import train
 from onerec.v1.alignment import train as align
 from onerec.v1.model import OneRecV1
@@ -193,9 +193,31 @@ def test_pipeline(tmp_path, monkeypatch, capsys):
     items = (directory / 'items.txt').rename(tmp_path / 'vectors.txt')
     run(evaluate, *shared, '--test-file', test_file, '--items', items, '--checkpoint', aligned / 'best.pt')
     assert json.loads(capsys.readouterr().out)['complete'] == 1
-    run(export, '--catalog', catalog_file, '--checkpoint', aligned / 'best.pt',
+    monkeypatch.chdir(tmp_path)
+    DATA.mkdir(parents=True)
+    catalog.save(DATA / 'catalog.json')
+    run(export, '--checkpoint', aligned / 'best.pt',
         '--history', 10, 30, '--filter-history')
     assert not set(json.loads(capsys.readouterr().out)['recommendations'][0]['items']) & {10, 30}
     # 准备完成后，训练只依赖样本、清单与目录。
     (directory / 'sessions.txt').rename(tmp_path / 'raw.txt')
     assert load_sessions(exposure_file) == training_rows
+
+
+def test_restore_unknown_architecture_raises(tmp_path):
+    catalog = Catalog([10, 20, 30], [[0], [1], [2]], [3])
+    model = OneRecV1(vocab_size=64, sid_length=3, session_size=4)
+    state = dict(version=VERSION, task=POLICY, catalog=catalog.fingerprint,
+                 architecture='unknown', model_config=model.config,
+                 model_state={k: v.detach().cpu() for k, v in model.state_dict().items()})
+    torch.save(state, tmp_path / 'bad.pt')
+    with pytest.raises(ValueError, match='架构'):
+        restore(tmp_path / 'bad.pt', catalog)
+
+
+def test_evaluation_rejects_mismatched_items(tmp_path):
+    catalog = Catalog([10, 20], [[0], [1]], [2])
+    items = tmp_path / 'items.txt'
+    write_lines(items, [dict(item_id=i, embedding=[1., 0.]) for i in (10, 30)])
+    with pytest.raises(ValueError, match='商品向量与目录不一致'):
+        evaluate.load_evaluation_data(catalog, tmp_path / 'test.txt', items)

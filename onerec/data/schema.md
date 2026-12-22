@@ -10,7 +10,7 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 
 1. 在 `test.txt` 读取用户 0 的会话 27。请求时间为 13770 秒，`history_end` 为 135。
 2. 直接查看同一行的 `history` 和 `context`。准备时仅使用请求前已成熟的 135 条曝光，最近 20 条进入短期窗口，更早的曝光中至多保留 100 条有效行为。
-3. 当前展示的 5 条视频记录在 `target` 中，它们的反馈只能用于本次标签和未来请求。准备程序把本次请求可见的输入单独保存到 `request.txt`，可用 `onerec.export --request` 重放。
+3. 当前展示的 5 条视频记录在 `target` 中，它们的反馈只能用于本次标签和未来请求。准备程序把本次请求可见的输入单独保存到 `request.txt`，可用 `onerec.eval.export --request` 重放。
 
 ## train.txt、validation.txt、test.txt
 
@@ -60,6 +60,22 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 {"profile":{"user_id":7,"age_group":3},"timestamp":201,"events":[{"item_id":12,"duration":45,"watch":38,"liked":true,"timestamp":100,"mature_at":200},{"item_id":35,"duration":60,"watch":1,"liked":false,"timestamp":100,"mature_at":200}]}
 ```
 
+## 特征分桶协议
+
+特征协议与样本字段集中在 [schema.py](schema.py)，训练、偏好重放、模拟曝光和在线推理共用。
+
+| 常量 | 含义 |
+|---|---|
+| `CATEGORIES` | 静态画像类别数：年龄段 6、性别 2、城市等级 5、设备类型 3。取值从 1 开始，0 为未知或补齐 |
+| `REGISTRATION`、`ACTIVITY` | 注册天数和活跃观看次数的分桶边界，动态画像在请求时计算，未知值为 0 |
+| `SECONDS`、`COMPLETION` | 观看时长和时距的秒级分桶边界、观看比例的比值分桶边界；`DAY` 为一天的秒数 |
+| `PROFILE_GROUPS`、`PROFILE_FIELDS` | 画像按（年龄+性别）、（城市+设备）、（注册+活跃）三组投影；字段顺序即模型输入顺序 |
+| `PROFILE_SIZES`、`BEHAVIOR_SIZES` | 各画像字段和行为特征的取值上限：分桶字段为边界数加 1，静态类别为类别数，布尔字段为 2；0 保留给未知或补齐 |
+| `FeatureConfig` | 长短期窗口上限与跳过阈值，准备样本与模型位置表共用同一配置 |
+| `FeatureBatch`、`Source` | 模型输入协议：历史、用户、画像、短期与长期五路张量；`Source` 为完整特征批次或仅商品历史矩阵 |
+
+[validate_profile](schema.py) 在准备时校验画像类别范围与注册时间；[behavior_fields](schema.py) 把一次成熟反馈转为各行为特征的分桶索引，取值从 1 开始。短长期窗口的分桶规则见上文"用户画像与模拟状态"。
+
 ## 原始会话与切分规则
 
 `sessions.txt` 每行记录一次原始曝光。模拟和导入使用同一格式。下面是[自有数据导入示例](../guide.md#接入自己的会话)中的一行，展示两条视频。单独这一行无法构成训练集，因为首次曝光还没有观看历史。
@@ -98,7 +114,7 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 | `catalog.json` | `sizes` | 各层码本容量，原始码每一位从 0 开始，小于对应容量 |
 | `catalog.json` | `version`、`fingerprint` | 目录格式版本和映射内容指纹，用于检查目录与权重是否匹配 |
 
-例如视频 145 的原始码是 `[3, 2, 2]`。[语义目录](../../semantic_ids/README.md) 为原始码相同的视频按 ID 升序追加消歧位，得到 `[3, 2, 2, 6]`。词表再将其编码为模型使用的 token ID `[6, 9, 13, 21]`。[批次构造代码](dataset.py) 将历史送入编码器，将目标列表编码并右移后送入解码器，用对应的目标码计算监督损失。
+例如视频 145 的原始码是 `[3, 2, 2]`。[语义目录](../../semantic_ids/README.md) 为原始码相同的视频按 ID 升序追加消歧位，得到 `[3, 2, 2, 6]`。词表再将其编码为模型使用的 token ID `[6, 9, 13, 21]`。[列表编码](dataset.py) 在准备时生成已编码样本，[批次组装](../features/batching.py) 在训练时将样本转为张量并补齐，模型把历史送入编码器、把右移目标送入解码器。
 
 ## meta.txt
 

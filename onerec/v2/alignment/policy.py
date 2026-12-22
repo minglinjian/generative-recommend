@@ -6,9 +6,8 @@ import torch
 from torch import Tensor
 
 from onerec.data.dataset import collate_user_features
-from onerec.generation import Generator
-from onerec.data.schema import UserContext
-from onerec.features.context import Source
+from onerec.modules.generation import Generator
+from onerec.data.schema import Source, UserContext
 from semantic_ids.vocabulary import Vocabulary
 
 from ..model import OneRecV2

@@ -1,7 +1,7 @@
 """OneRec V2 监督训练入口。"""
 from functools import partial
 
-from onerec.train import supervised_parser, train
+from onerec.training.supervised import supervised_parser, train
 
 from .model import OneRecV2
 

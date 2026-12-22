@@ -6,12 +6,12 @@
 
 ## 从哪里读训练代码
 
-先看 [train.py](train.py) 的 `train()`。每批数据包含用户特征 `source`、右移后的解码输入 `inputs` 和监督目标 `targets`。训练循环先计算有效 SID 码位的交叉熵，再加入专家负载均衡损失，反向传播、裁剪梯度并更新参数。每轮结束后，按验证集交叉熵保存最优模型。
+先看 [training/supervised.py](training/supervised.py) 的 `train()`。每批数据包含用户特征 `source`、右移后的解码输入 `inputs` 和监督目标 `targets`。训练循环先计算有效 SID 码位的交叉熵，再加入专家负载均衡损失，反向传播、裁剪梯度并更新参数。每轮结束后，按验证集交叉熵保存最优模型。
 
 - 查看单条样本，读 [dataset.py](data/dataset.py) 的 `build_sample()`。[准备程序](data/prepare.py) 调用它生成每条会话样本。先用 `history_end` 截断历史，再计算画像、长短期行为和已观看商品，最后合入目标列表和奖励。在训练循环前查看 `rows[0]['context']['profile']` 即可看到首条样本的画像。
-- DataLoader 通过 `collate_fn` 调用同一文件的 `batch()`。`collate_user_features()` 按画像字段顺序生成 `source.profile`，每行对应一条请求。
-- 查看模型如何预测目标码位，读 [model.py](model.py) 的 `log_probability()`。
-- 查看权重保存和加载时核对的配置，读 [checkpoint.py](checkpoint.py)。
+- DataLoader 通过 `collate_fn` 调用 [features/batching.py](features/batching.py) 的 `batch()`。[collate_user_features()](data/dataset.py) 按画像字段顺序生成 `source.profile`，每行对应一条请求。
+- 查看模型如何预测目标码位，读 [modules/base.py](modules/base.py) 的 `log_probability()`。
+- 查看权重保存和加载时核对的配置，读 [training/checkpoint.py](training/checkpoint.py)。
 
 ## 完整实验
 
@@ -49,7 +49,9 @@ python3 -m onerec.data.prepare \
 
 打开 `shared/data/sessions.txt` 看第一行。默认每次请求展示 5 个视频，每个视频都有观看时长和点赞记录。再看 `shared/data/meta.txt` 的 `counts`，训练、验证、测试三份样本都应非空。后续步骤共用这份数据。想知道一行样本如何对应用户历史和目标列表，可以跟着[测试集第一条样本](data/schema.md#还原一次测试请求)看。
 
-准备时用 `--max-history` 截取历史，用 `--min-reward`（默认 0.4）筛选监督样本。`train.txt` 保存编码后的特征、解码输入和标签，`reward_train.txt` 保留全部曝光的特征和奖励，`requests_train.txt` 供偏好采样，`tiger_train.txt` 供单商品对照。训练从样本目录的 `config.txt` 读取模型维度，按 `validation.txt` 选模。`test.txt` 留给独立评估。
+`--max-history` 只限制商品 ID 历史长度。短期窗口保留最近 `--short-limit` 条曝光，长期窗口从更早的记录中选取最近 `--long-limit` 条有效行为。活跃度按请求前全部已成熟的观看记录计算。
+
+准备时用 `--min-reward`（默认 0.4）筛选监督样本。`train.txt` 保存编码后的特征、解码输入和标签，`reward_train.txt` 保留训练期内有历史且反馈在训练截止前或截止时成熟的曝光特征和奖励，不受奖励阈值限制，`requests_train.txt` 供偏好采样，`tiger_train.txt` 供单商品对照。训练从样本目录的 `config.txt` 读取模型维度，按 `validation.txt` 选模。`test.txt` 留给独立评估。
 
 ## 分别训练
 
@@ -61,7 +63,7 @@ python3 -m onerec.data.prepare \
 以下命令读取V1 和 V2 的五份生成模型权重，用相同会话训练 TIGER 基线。每份列表拆成多条「同一段历史 → 一件目标商品」样本。仅比较第一代时可去掉 `--v2` 和 `--gbpo` 两行。示例中两版网络层数不同，指标差异也受层数影响。
 
 ```bash
-python3 -m onerec.benchmark \
+python3 -m onerec.eval.benchmark \
   --train-file artifacts/onerec/shared/data/tiger_train.txt \
   --validation-file artifacts/onerec/shared/data/validation.txt \
   --test-file artifacts/onerec/shared/data/test.txt \
@@ -81,7 +83,7 @@ python3 -m onerec.benchmark \
 |---|---|---|
 | 列表能否使用 | `valid_sid`、`complete`、`duplicate_rate` | 前两项应为 1，重复率应为 0 |
 | 选中了多少相关视频 | `recall`、`precision` | 分别以相关视频数和列表长度为分母 |
-| 高反馈视频是否排在前面 | `ndcg` | 同一测试集上越高越好 |
+| 高反馈视频是否排在前面 | `ndcg` | 同一测试集上越高越好。重复商品仅首次计分，后续商品的排名保持不变 |
 | 推荐是否集中 | `coverage`、`diversity` | 分别看整个测试集覆盖的商品比例和单份列表内的差异 |
 
 默认测试集只有 32 次请求。先比较 `dense` 和 `moe`，再比较 `moe` 和 `alignment`，把专家网络与偏好学习的影响分开看。
@@ -100,6 +102,6 @@ V2 的 GBPO 对齐依赖内置模拟器，无法直接使用自有日志。
 
 **输出目录非空怎么办？** 重跑时为该步骤指定新的输出目录，并同步更新后续命令中读取这些产物的路径。
 
-**没有可用训练样本怎么办？** 先检查三段时间是否都有带历史、反馈已成熟的请求。若准备成功但监督训练没有合格样本，再检查训练行的 `reward` 分布与筛选阈值。
+**没有可用训练样本怎么办？** 先检查三段时间是否都有带历史、反馈已成熟的请求。若准备时报“没有达到奖励阈值的训练会话”，可将 `--min-reward` 设为 0，在新目录重新准备。查看新目录中 `reward_train.txt` 的 `reward` 分布，再选择合适的阈值重新准备，并同步更新后续命令的输入路径。
 
 **权重和目录不匹配怎么办？** 推理时使用准备目录中的 `catalog.json`。更换商品库或重新量化后，需要重新准备数据并训练下游模型。

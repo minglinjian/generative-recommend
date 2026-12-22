@@ -13,11 +13,12 @@ from common.runtime import reserve_output_dir
 from common.training import training_loader
 from common.validation import integer
 
-from onerec.cli import DATA, MOE, REWARD_MODEL, add_beam_width, add_session_inputs, training_parser
-from onerec.checkpoint import POLICY, REWARD, output_for, restore
-from onerec.data.dataset import batches, load_sessions, preference_batch, training_batch
+from onerec.data.dataset import batches, load_sessions
 from onerec.data.schema import REQUESTS_FILE
-from onerec.train import setup_training, validate
+from onerec.features.batching import preference_batch, training_batch
+from onerec.training.checkpoint import POLICY, REWARD, output_for, restore
+from onerec.training.cli import DATA, MOE, REWARD_MODEL, add_beam_width, add_session_inputs, training_parser
+from onerec.training.supervised import setup_training, validate
 from ..model import OneRecV1
 from .epoch import align_epoch
 from .preferences import preferences

@@ -1,8 +1,7 @@
-"""推荐列表指标和按会话数加权的训练统计。"""
+"""推荐列表指标，训练统计见 training/supervised.py。"""
 import math
 from collections.abc import Mapping, Sequence
 from statistics import mean
-from typing import Optional, TypedDict
 
 import torch
 from torch import Tensor
@@ -43,6 +42,8 @@ def metrics(
         relevant = {item for item, score in relevance.items() if score > 0}
         hits = [rank for rank, item in enumerate(items, 1) if item in relevant]
         ideal = dcg(sorted(relevance.values(), reverse=True)[:size])
+        # 每件商品只在首次出现时贡献增益，重复位置仍占用排名。
+        gains = [relevance.pop(item, 0.) for item in items[:size]]
         valid = [item for item in items if item in features]
         covered.update(valid)
         diversity = 0.
@@ -52,7 +53,7 @@ def metrics(
             diversity = (torch.pdist(vectors).square() / 2).mean().item()
         overlap = len(relevant.intersection(items))
         records.append(dict(recall=overlap / max(1, len(relevant)), precision=overlap / size,
-                            ndcg=dcg([relevance.get(i, 0.) for i in items]) / ideal if ideal else 0.,
+                            ndcg=dcg(gains) / ideal if ideal else 0.,
                             hit_rate=float(bool(hits)), mrr=1 / hits[0] if hits else 0.,
                             position_hit=sum(a == b for a, b in zip(items, row['target'])) / size,
                             valid_sid=len(valid) / max(len(items), 1),
@@ -60,31 +61,3 @@ def metrics(
                             complete=float(len(items) == size), diversity=diversity))
     return dict(k=size, sessions=len(rows), coverage=len(covered) / len(features),
                 **{key: mean(r[key] for r in records) for key in records[0]})
-
-
-class EpochMetrics(TypedDict):
-    token_ce: float
-    balance: float
-    usage: list[list[float]]
-
-
-class EpochTotals:
-    """按会话数加权，避免末尾小批次占据与完整批次相同的权重。"""
-
-    def __init__(self) -> None:
-        self.count = 0
-        self.ce = self.balance = 0.
-        self.usage: Optional[Tensor] = None
-
-    def add(self, size: int, ce: Tensor, balance: Tensor, shares: list[list[float]]) -> None:
-        self.count += size
-        self.ce += float(ce.detach()) * size
-        self.balance += float(balance.detach()) * size
-        contribution = torch.tensor(shares) * size
-        self.usage = contribution if self.usage is None else self.usage + contribution
-
-    def mean(self) -> EpochMetrics:
-        if self.usage is None:
-            raise ValueError('会话批次不能为空')
-        return dict(token_ce=self.ce / self.count, balance=self.balance / self.count,
-                    usage=(self.usage / self.count).tolist())

@@ -4,7 +4,7 @@ from typing import Optional
 import torch
 from torch import Tensor, nn
 
-from .schema import PROFILE_GROUPS, PROFILE_SIZES
+from onerec.data.schema import PROFILE_GROUPS, PROFILE_SIZES
 
 
 class ProfileEncoder(nn.Module):

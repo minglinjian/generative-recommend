@@ -6,7 +6,7 @@ import torch
 from semantic_ids.catalog import Catalog
 from onerec.data.dataset import batches, encode_lists
 from onerec.data.schema import CHOSEN, REJECTED, CandidateList, Preference, SessionExample
-from onerec.generation import Generator
+from onerec.modules.generation import Generator
 from onerec.v1.model import OneRecV1
 from onerec.v1.reward.model import RewardModel
 

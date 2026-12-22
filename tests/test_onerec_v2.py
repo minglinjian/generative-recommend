@@ -2,7 +2,7 @@
 import torch
 import pytest
 
-from onerec.generation import Generator
+from onerec.modules.generation import Generator
 from onerec.v2.alignment.advantages import advantages
 from onerec.v2.reward.reward import percentile
 from onerec.v2.moe import BalancedMoE

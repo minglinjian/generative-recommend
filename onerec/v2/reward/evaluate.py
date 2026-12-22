@@ -6,11 +6,11 @@ import torch
 from common.json_io import write_lines
 from common.runtime import reserve_output_dir, write_json
 from common.validation import integer
-from onerec.cli import DEFAULT_SEED, add_batch_size, add_session_inputs, add_threads, parser_for
 from onerec.data.dataset import batches
+from onerec.modules.generation import Generator
+from onerec.training.checkpoint import restore
+from onerec.training.cli import DEFAULT_SEED, add_batch_size, add_session_inputs, add_threads, parser_for
 from semantic_ids.catalog import Catalog
-from onerec.checkpoint import restore
-from onerec.generation import Generator
 
 from ..alignment.rollout import add_exposure_options, rollout
 from ..model import OneRecV2

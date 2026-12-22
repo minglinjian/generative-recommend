@@ -2,11 +2,10 @@
 import pytest
 import torch
 
-from onerec.data.dataset import (
-    batch, build_sample, collate_user_features, encode_lists, preference_batch,
-)
-from onerec.features.schema import FULL, HISTORY, PROFILE, PROFILE_GROUPS
-from onerec.generation import Generator
+from onerec.data.dataset import build_sample, collate_user_features, encode_lists
+from onerec.features.batching import batch, preference_batch
+from onerec.data.schema import FULL, HISTORY, PROFILE, PROFILE_GROUPS
+from onerec.modules.generation import Generator
 from onerec.v1.model import OneRecV1
 from onerec.v1.reward.model import RewardModel
 from onerec.v2.model import OneRecV2
@@ -125,9 +124,10 @@ def test_feature_modes_do_not_mix_channels(request_data, mode):
 def test_imported_profile_and_future_exclusion(tmp_path, request_data):
     from common.json_io import read_lines, write_lines
     from common.samples import Split
-    from onerec.data.dataset import load_sessions, reward_batch
+    from onerec.data.dataset import load_sessions
+    from onerec.features.batching import reward_batch
     from onerec.data.prepare import prepare
-    from onerec.features.schema import USERS_FILE
+    from onerec.data.schema import USERS_FILE
 
     catalog, windows, profile, events = request_data
     catalog.save(tmp_path / 'catalog.json')

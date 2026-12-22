@@ -6,18 +6,19 @@ from typing import Any
 
 import torch
 
-from onerec.data.dataset import batches, load_sessions, reward_batch
+from onerec.data.dataset import batches, load_sessions
+from onerec.features.batching import reward_batch
 from onerec.v1.reward.model import RewardModel
 from semantic_ids.catalog import Catalog
 
-from onerec.cli import (
+from onerec.training.cli import (
     REWARD_MODEL,
     add_batch_size,
     add_session_inputs,
     add_test_input,
     parser_for,
 )
-from onerec.checkpoint import REWARD, restore
+from onerec.training.checkpoint import REWARD, restore
 
 
 @torch.inference_mode()

@@ -8,7 +8,7 @@
 
 ```bash
 # V1 经过 IPA 对齐
-python3 -m onerec.export \
+python3 -m onerec.eval.export \
   --checkpoint artifacts/onerec/v1/alignment/best.pt \
   --catalog artifacts/onerec/shared/data/catalog.json \
   --request artifacts/onerec/shared/data/request.txt
@@ -95,7 +95,7 @@ python3 -m onerec.v1.train \
   --validation-file artifacts/onerec/shared/data/validation.txt \
   --output-dir artifacts/onerec/v1/dense
 
-python3 -m onerec.export \
+python3 -m onerec.eval.export \
   --checkpoint artifacts/onerec/v1/dense/best.pt \
   --catalog artifacts/onerec/shared/data/catalog.json \
   --request artifacts/onerec/shared/data/request.txt
@@ -193,7 +193,7 @@ python3 -m onerec.v1.alignment.train \
 | 推荐是否集中 | `coverage`、`diversity` | 分别看整个测试集覆盖的商品比例和单份列表内的差异 |
 
 ```bash
-python3 -m onerec.evaluate \
+python3 -m onerec.eval.evaluate \
   --test-file artifacts/onerec/shared/data/test.txt \
   --catalog artifacts/onerec/shared/data/catalog.json \
   --items artifacts/onerec/shared/data/items.txt \
@@ -205,7 +205,7 @@ python3 -m onerec.evaluate \
 用第一条测试请求查看实际顺序。
 
 ```bash
-python3 -m onerec.export \
+python3 -m onerec.eval.export \
   --checkpoint artifacts/onerec/v1/alignment/best.pt \
   --catalog artifacts/onerec/shared/data/catalog.json \
   --request artifacts/onerec/shared/data/request.txt
@@ -222,7 +222,7 @@ for mode in history profile; do
   python3 -m onerec.v1.train --feature-mode "$mode" --num-layers 1 --experts 4 --top-k 2 \
     --train-file "$data/train.txt" --validation-file "$data/validation.txt" \
     --output-dir "$out"
-  python3 -m onerec.evaluate --checkpoint "$out/best.pt" --catalog "$data/catalog.json" \
+  python3 -m onerec.eval.evaluate --checkpoint "$out/best.pt" --catalog "$data/catalog.json" \
     --test-file "$data/test.txt" --items "$data/items.txt"
 done
 ```

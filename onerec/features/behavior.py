@@ -2,7 +2,7 @@
 import torch
 from torch import Tensor, nn
 
-from .schema import BEHAVIOR_SIZES
+from onerec.data.schema import BEHAVIOR_SIZES
 
 
 class BehaviorEncoder(nn.Module):

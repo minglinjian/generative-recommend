@@ -9,11 +9,11 @@ from common.runtime import reserve_output_dir
 from common.samples import INPUT_CONFIG
 from common.training import training_loader
 
-from onerec.cli import DATA, add_model_dimensions, training_parser
 from onerec.data.schema import REWARD_FILE
-from onerec.data.dataset import reward_batch
-from onerec.checkpoint import REWARD, output_for
-from onerec.train import MAX_GRAD_NORM, dimensions, setup_training
+from onerec.features.batching import reward_batch
+from onerec.training.checkpoint import REWARD, output_for
+from onerec.training.cli import DATA, add_model_dimensions, training_parser
+from onerec.training.supervised import MAX_GRAD_NORM, dimensions, setup_training
 from .evaluate import evaluate
 from .model import RewardModel
 

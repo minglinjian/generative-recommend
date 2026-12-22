@@ -20,7 +20,7 @@ from tiger.epoch import train_epoch
 from tiger.generation import Generator
 from tiger.model import GenerativeRecommender
 
-from .cli import (
+from onerec.training.cli import (
     ALIGNED,
     DATA,
     DENSE,
@@ -32,8 +32,8 @@ from .cli import (
     training_parser,
 )
 from .evaluate import EvaluationData, evaluate, load_evaluation_data
-from .checkpoint import restore
-from .train import setup_training
+from onerec.training.checkpoint import restore
+from onerec.training.supervised import setup_training
 from .metrics import metrics
 
 

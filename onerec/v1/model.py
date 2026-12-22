@@ -3,9 +3,9 @@ import torch
 from torch import Tensor, nn
 
 from onerec import V1
-from onerec.features.context import Source
-from onerec.model import OneRecBase
-from onerec.moe import SparseMoE
+from onerec.data.schema import Source
+from onerec.modules.base import OneRecBase
+from onerec.modules.moe import SparseMoE
 
 
 class OneRecV1(OneRecBase):

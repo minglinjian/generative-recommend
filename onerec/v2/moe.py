@@ -2,7 +2,7 @@
 import torch
 from torch import Tensor
 
-from onerec.moe import SparseMoE
+from onerec.modules.moe import SparseMoE
 
 
 class BalancedMoE(SparseMoE):

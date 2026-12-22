@@ -7,7 +7,7 @@ from torch.optim import Optimizer
 from torch.utils.data import DataLoader
 
 from onerec.v1.model import OneRecV1
-from onerec.train import MAX_GRAD_NORM, ntp_loss
+from onerec.training.supervised import MAX_GRAD_NORM, ntp_loss
 
 from .losses import dpo
 

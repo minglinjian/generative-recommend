@@ -7,8 +7,8 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 
 from onerec import V2
-from onerec.features.context import Source
-from onerec.model import OneRecBase
+from onerec.data.schema import Source
+from onerec.modules.base import OneRecBase
 
 from .context import ContextProcessor
 from .moe import BalancedMoE

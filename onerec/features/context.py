@@ -1,28 +1,15 @@
 """把请求转换成三路张量，并合并各分支的输出和补齐掩码。"""
-from dataclasses import dataclass
-from typing import Optional, Union
+from typing import Optional
 
 import torch
 from torch import Tensor, nn
 from torch.nn.utils.rnn import pad_sequence
 
+from onerec.data.schema import BEHAVIOR_SIZES, FULL, HISTORY, PROFILE_FIELDS, FeatureBatch, FeatureConfig
 from semantic_ids.vocabulary import Vocabulary
 
 from .behavior import BehaviorEncoder
 from .profile import ProfileEncoder
-from .schema import BEHAVIOR_SIZES, FULL, HISTORY, PROFILE_FIELDS, FeatureConfig
-
-
-@dataclass
-class FeatureBatch:
-    history: Tensor
-    users: list[Optional[int]]
-    profile: Tensor
-    short: Tensor
-    long: Tensor
-
-
-Source = Union[Tensor, FeatureBatch]
 
 
 def history_only(history: Tensor, sid_length: int, limit: int) -> FeatureBatch:

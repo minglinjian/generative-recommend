@@ -8,8 +8,8 @@ from typing_extensions import NotRequired
 from generation.transformer import SIDTransformer, TransformerConfig
 from semantic_ids.vocabulary import Vocabulary
 
-from .features.context import FeatureBatch, Source, UserEncoder, history_only
-from .features.schema import HISTORY, MODES, FeatureConfig
+from onerec.data.schema import HISTORY, MODES, FeatureBatch, FeatureConfig, Source
+from onerec.features.context import UserEncoder, history_only
 
 
 class OneRecConfig(TransformerConfig):

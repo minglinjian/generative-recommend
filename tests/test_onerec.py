@@ -6,12 +6,12 @@ import torch
 
 from common.samples import Split
 from onerec.v1.alignment.losses import dpo
-from onerec.data.dataset import batch
+from onerec.features.batching import batch
 from onerec.data.sessions import WEIGHTS, build_samples
-from onerec.generation import Generator
-from onerec.metrics import metrics
+from onerec.modules.generation import Generator
+from onerec.eval.metrics import metrics
 from onerec.v1.model import OneRecV1
-from onerec.moe import SparseMoE
+from onerec.modules.moe import SparseMoE
 from semantic_ids.catalog import Catalog
 from semantic_ids.vocabulary import Vocabulary
 
@@ -98,3 +98,10 @@ def test_order_and_diversity():
     assert scores['ndcg'] == pytest.approx(1 / math.log2(3))
     assert scores['diversity'] == pytest.approx(1.)
     assert scores['position_hit'] == 0
+
+
+def test_ndcg_counts_only_first_occurrence():
+    rows = [dict(target=[10, 20, 30], relevance=[1., 0.5, 0.])]
+    scores = metrics(rows, [[10, 10, 20]], {i: torch.ones(2) for i in (10, 20, 30)}, 3)
+    assert scores['ndcg'] == pytest.approx((1 + 0.5 / 2) / (1 + 0.5 / math.log2(3)))
+    assert scores['duplicate_rate'] == pytest.approx(1 / 3)

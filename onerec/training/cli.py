@@ -4,14 +4,12 @@ from argparse import ArgumentParser
 from pathlib import Path
 
 from common.samples import Split
-from . import V1, V2
-from .features.schema import FULL, LONG_LIMIT, MODES, SHORT_LIMIT
+from onerec import V1, V2
+from onerec.data.schema import FULL, MODES
 
 DEFAULT_SEED = 42
-DEFAULT_MIN_REWARD = 0.4
 ROOT = Path('artifacts/onerec')
 DATA = ROOT / 'shared/data'
-QUANTIZER = Path('artifacts/rqkmeans')
 V2_SFT = ROOT / V2 / 'sft/best.pt'
 DENSE = ROOT / V1 / 'dense/best.pt'
 MOE = ROOT / V1 / 'moe/best.pt'
@@ -78,21 +76,6 @@ def add_beam_width(parser: ArgumentParser) -> None:
     :param parser: 要原地添加选项的命令行解析器。
     """
     parser.add_argument('--beam-width', type=int, default=5, help='束搜索每步保留的候选路径数')
-
-
-def add_min_reward(parser: ArgumentParser) -> None:
-    """注册筛选监督训练会话的最低奖励选项。
-
-    :param parser: 要原地添加选项的命令行解析器。
-    """
-    parser.add_argument('--min-reward', type=float, default=DEFAULT_MIN_REWARD,
-                        help='监督训练只使用奖励达到此阈值的会话')
-
-
-def add_behavior_limits(parser: ArgumentParser) -> None:
-    """样本窗口与模型的位置表共用相同的容量配置。"""
-    parser.add_argument('--short-limit', type=int, default=SHORT_LIMIT, help='短期最近曝光数')
-    parser.add_argument('--long-limit', type=int, default=LONG_LIMIT, help='更早的有效行为数上限')
 
 
 def add_model_dimensions(parser: ArgumentParser) -> None:

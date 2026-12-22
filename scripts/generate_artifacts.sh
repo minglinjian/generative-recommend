@@ -105,14 +105,14 @@ for variant in "${ablations[@]}"; do
   weights+=("$one/$variant/best.pt")
 done
 for variant in v1/dense v1/moe v1/alignment v2/sft v2/alignment "${ablations[@]}"; do
-  python3 -m onerec.evaluate \
+  python3 -m onerec.eval.evaluate \
     --test-file "$data/test.txt" \
     --catalog "$data/catalog.json" \
     --items "$data/items.txt" \
     --checkpoint "$one/$variant/best.pt" > "$one/$variant/evaluation.json"
-  python3 -m onerec.export --catalog "$data/catalog.json" --checkpoint "$one/$variant/best.pt" --request "$data/request.txt" > "$one/$variant/recommendations.json"
+  python3 -m onerec.eval.export --catalog "$data/catalog.json" --checkpoint "$one/$variant/best.pt" --request "$data/request.txt" > "$one/$variant/recommendations.json"
 done
-python3 -m onerec.benchmark \
+python3 -m onerec.eval.benchmark \
   --train-file "$data/tiger_train.txt" \
   --validation-file "$data/validation.txt" \
   --test-file "$data/test.txt" \

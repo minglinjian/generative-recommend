@@ -2,7 +2,7 @@
 import math
 from argparse import ArgumentParser, Namespace
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, Callable
+from typing import Any, Callable, Optional, TypedDict
 
 import torch
 from torch import Tensor
@@ -14,14 +14,13 @@ from common.training import training_loader, validate_training_options
 from common.validation import integer
 from semantic_ids.vocabulary import Vocabulary
 
-from .cli import add_model_dimensions, training_parser
-from .checkpoint import POLICY, output_for
-from .data.dataset import batches, training_batch
-from .features.context import Source
-from .features.schema import HISTORY
-from .metrics import EpochMetrics, EpochTotals
-from .model import OneRecBase
-from .v2.model import OneRecV2
+from onerec.data.dataset import batches
+from onerec.data.schema import HISTORY, Source
+from onerec.features.batching import training_batch
+from onerec.modules.base import OneRecBase
+from onerec.training.checkpoint import POLICY, output_for
+from onerec.training.cli import add_model_dimensions, training_parser
+from onerec.v2.model import OneRecV2
 
 
 # 各训练阶段采用相同的全局梯度范数上限，限制单批异常梯度的影响。
@@ -81,6 +80,34 @@ def ntp_loss(model: OneRecBase, source: Source, inputs: Tensor, targets: Tensor)
     """对有效 SID 码位取平均，忽略商品之间的补齐位。"""
     log_probability = model.log_probability(source, inputs, targets)
     return -log_probability.sum() / targets.ne(Vocabulary.pad).sum()
+
+
+class EpochMetrics(TypedDict):
+    token_ce: float
+    balance: float
+    usage: list[list[float]]
+
+
+class EpochTotals:
+    """按会话数加权，避免末尾小批次占据与完整批次相同的权重。"""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.ce = self.balance = 0.
+        self.usage: Optional[Tensor] = None
+
+    def add(self, size: int, ce: Tensor, balance: Tensor, shares: list[list[float]]) -> None:
+        self.count += size
+        self.ce += float(ce.detach()) * size
+        self.balance += float(balance.detach()) * size
+        contribution = torch.tensor(shares) * size
+        self.usage = contribution if self.usage is None else self.usage + contribution
+
+    def mean(self) -> EpochMetrics:
+        if self.usage is None:
+            raise ValueError('会话批次不能为空')
+        return dict(token_ce=self.ce / self.count, balance=self.balance / self.count,
+                    usage=(self.usage / self.count).tolist())
 
 
 @torch.no_grad()

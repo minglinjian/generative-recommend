@@ -4,7 +4,7 @@ from torch.nn.functional import normalize
 
 from common.schema import ItemTensors
 
-from onerec.features.schema import CATEGORIES, DAY
+from onerec.data.schema import CATEGORIES, DAY
 
 from .schema import Profile, Session, VideoFeedback
 

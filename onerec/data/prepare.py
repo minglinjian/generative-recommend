@@ -1,9 +1,11 @@
 """准备模拟或导入的会话、固定切分、商品特征和目录。"""
+from argparse import ArgumentParser
 from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Optional, cast
 
+from common.cli import parser_for
 from common.items.dataset import items_from_rows
 from common.json_io import fingerprint, read_lines, write_lines
 from common.schema import FilePath, ItemRow, JsonRow, Manifest
@@ -14,12 +16,12 @@ from semantic_ids.catalog import Catalog
 from tiger.data.prepare import encode_target
 from tiger.data.schema import TargetExample
 
-from ..cli import DEFAULT_MIN_REWARD, QUANTIZER, add_min_reward, add_behavior_limits, parser_for
 from .dataset import build_sample, decoder_batch, encode_lists
-from ..features.context import FeatureBatch
-from .schema import REQUESTS_FILE, REWARD_FILE, TIGER_FILE, SIMULATOR_FILE, TASK, RewardWeights, Session
+from .schema import (
+    REQUESTS_FILE, REWARD_FILE, TIGER_FILE, SIMULATOR_FILE, TASK,
+    FeatureBatch, FeatureConfig, LONG_LIMIT, RewardWeights, SHORT_LIMIT, Session, USERS_FILE, validate_profile,
+)
 from .sessions import WEIGHTS, SessionRules
-from ..features.schema import FeatureConfig, LONG_LIMIT, SHORT_LIMIT, USERS_FILE, validate_profile
 from .synthetic import simulate, simulate_profiles
 
 USERS = 32
@@ -28,6 +30,23 @@ SESSION_SIZE = 5
 SEED = 42
 DURATION_CAP = 60
 SKIP_SECONDS = 3
+DEFAULT_MIN_REWARD = 0.4
+QUANTIZER = Path('artifacts/rqkmeans')
+
+
+def add_min_reward(parser: ArgumentParser) -> None:
+    """注册筛选监督训练会话的最低奖励选项。
+
+    :param parser: 要原地添加选项的命令行解析器。
+    """
+    parser.add_argument('--min-reward', type=float, default=DEFAULT_MIN_REWARD,
+                        help='监督训练只使用奖励达到此阈值的会话')
+
+
+def add_behavior_limits(parser: ArgumentParser) -> None:
+    """样本窗口与模型的位置表共用相同的容量配置。"""
+    parser.add_argument('--short-limit', type=int, default=SHORT_LIMIT, help='短期最近曝光数')
+    parser.add_argument('--long-limit', type=int, default=LONG_LIMIT, help='更早的有效行为数上限')
 
 
 def prepare(

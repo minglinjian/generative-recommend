@@ -7,9 +7,9 @@ import torch
 
 from common.items.dataset import load_items
 from semantic_ids.catalog import Catalog
-from onerec.model import OneRecBase
+from onerec.modules.base import OneRecBase
 
-from .cli import (
+from onerec.training.cli import (
     ALIGNED,
     add_batch_size,
     add_beam_width,
@@ -19,11 +19,12 @@ from .cli import (
     add_threads,
     parser_for,
 )
-from .data.dataset import batches, load_sessions
-from .data.schema import SessionExample
-from .train import validate
-from .checkpoint import restore
-from .generation import Generator
+from onerec.data.dataset import batches, load_sessions
+from onerec.data.schema import SessionExample
+from onerec.modules.generation import Generator
+from onerec.training.checkpoint import restore
+from onerec.training.supervised import validate
+
 from .metrics import metrics
 
 
@@ -37,6 +38,8 @@ def load_evaluation_data(catalog: Catalog, test_file: Path, items_file: Path) ->
     """列表评估额外使用商品向量计算覆盖率和多样性。"""
     products = load_items(items_file)
     features = dict(zip(products['item_ids'].tolist(), products['embeddings']))
+    if features.keys() != set(catalog.item_ids):
+        raise ValueError('商品向量与目录不一致')
     return EvaluationData(catalog, load_sessions(test_file), features)
 
 

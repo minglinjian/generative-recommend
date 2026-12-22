@@ -6,8 +6,8 @@ from pathlib import Path
 import torch
 from torch import Tensor
 
-from onerec.cli import DATA, V2_SFT
-from onerec.generation import Generator
+from onerec.training.cli import DATA, V2_SFT
+from onerec.modules.generation import Generator
 
 from ..reward.simulator import Simulator
 from .advantages import advantages

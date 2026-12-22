@@ -9,13 +9,12 @@ from common.runtime import evaluation_mode
 from common.schema import ItemId
 from common.validation import integer
 from generation.beam_search import Beam, expand_beams
+from onerec.data.dataset import collate_user_features
 from onerec.data.schema import Recommendation, UserContext
-from onerec.model import OneRecBase
+from onerec.modules.base import OneRecBase
 from semantic_ids.catalog import Catalog
 from semantic_ids.prefix_tree import PrefixTree
 from semantic_ids.vocabulary import TokenSequence, Vocabulary
-
-from .data.dataset import collate_user_features
 
 
 class Generator:

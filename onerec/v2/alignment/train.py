@@ -9,11 +9,11 @@ from semantic_ids.catalog import Catalog
 from common.json_io import write_lines
 from common.runtime import reserve_output_dir
 from common.validation import integer
-from onerec.cli import add_session_inputs, training_parser
-from onerec.checkpoint import POLICY, output_for, restore
 from onerec.data.dataset import batches, load_sessions
-from onerec.train import MAX_GRAD_NORM, setup_training, validate
-from onerec.generation import Generator
+from onerec.modules.generation import Generator
+from onerec.training.checkpoint import POLICY, output_for, restore
+from onerec.training.cli import add_session_inputs, training_parser
+from onerec.training.supervised import MAX_GRAD_NORM, setup_training, validate
 
 from ..model import OneRecV2
 from ..reward.simulator import Simulator

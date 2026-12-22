@@ -4,8 +4,8 @@ from typing import Optional, TypedDict
 from torch import Tensor, nn
 
 from semantic_ids.vocabulary import Vocabulary
-from onerec.features.context import FeatureBatch, Source, UserEncoder
-from onerec.features.schema import FeatureConfig, HISTORY
+from onerec.data.schema import FeatureBatch, FeatureConfig, HISTORY, Source
+from onerec.features.context import UserEncoder
 
 
 class RewardConfig(TypedDict):

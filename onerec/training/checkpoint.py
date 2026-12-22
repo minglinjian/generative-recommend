@@ -8,10 +8,10 @@ from common.schema import FilePath
 from common.training import TrainingOutput
 from semantic_ids.catalog import Catalog
 
-from .model import OneRecBase
-from .v1.model import OneRecV1
-from .v1.reward.model import RewardModel
-from .v2.model import OneRecV2
+from onerec.modules.base import OneRecBase
+from onerec.v1.model import OneRecV1
+from onerec.v1.reward.model import RewardModel
+from onerec.v2.model import OneRecV2
 
 
 VERSION = 2
@@ -69,6 +69,7 @@ def restore(
     if task == REWARD:
         model: Union[OneRecBase, RewardModel] = RewardModel(**config)
     else:
+        # kv_heads 是 V2 独有的配置项：架构字段必须与配置一致，防止把 V1 权重当作 V2 加载。
         family = state.get('architecture')
         if family == OneRecV2.architecture and 'kv_heads' in config:
             model = OneRecV2(**config)
