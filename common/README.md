@@ -4,22 +4,13 @@
 
 本模块提供算法间已复用的文件读写、固定样本存储、离线历史切片、商品预处理和运行工具。它不是需要单独训练的推荐算法；跑通某个模型时，直接使用对应模块入口即可。
 
-## 功能入口
-
-| 文件 | 职责 |
-|---|---|
-| [cli.py](cli.py) | 实验产物路径、切分文件参数和中文命令行帮助 |
-| [json_io.py](json_io.py) | JSON Lines 读写、内容指纹；读入报错包含行号，写入拒绝覆盖 |
-| [validation.py](validation.py) | 整数等基本校验；不把 bool 视作合法整数配置 |
-| [samples.py](samples.py) | 三路固定样本、清单与指纹 |
-| [sequences.py](sequences.py) | 离线历史切片及历史长度设置 |
-| [training.py](training.py) | 训练参数、独立洗牌的批次加载器、逐轮记录与最优权重写入 |
-| [runtime.py](runtime.py) | 输出目录保护、设备选择、模型加载与临时评估模式 |
-| [items/](items/) | RQ-VAE、RQ-KMeans、TIGER 和 OneRec 复用的商品特征读写及预处理 |
+[商品向量准备](items/schema.md)供两种量化算法复用。[训练工具](training.py)负责批次洗牌、逐轮记录与最优权重写入，[运行工具](runtime.py)负责设备选择和输出目录保护。[JSON Lines 读写](json_io.py)在读取失败时报告行号，写入时拒绝覆盖。
 
 ## 数据存储与样本协议
 
 切分名称统一使用 `common.samples` 中的 `Split.TRAIN`、`Split.VALIDATION`、`Split.TEST`，遍历全部切分使用 `Split.ALL`。准备、加载、训练及评估共同复用这些定义，落盘名称仍为 `train`、`validation`、`test`。
+
+调用公共 Python 加载和训练函数时，用 `split_files` 明确指定切分文件。目录用于定位 `config.txt` 或 `meta.txt`。标准命名可用 `split_paths(directory, Split.FIT)` 生成训练和验证文件映射，单独改名时只需替换对应项。TIGER 还需传入 `catalog_file`。命令行默认路径由各入口统一解析。
 
 `prepare` 负责特征处理、ID 编码、历史截取、标签构造、筛选和切分。标准化参数及基线统计只在训练集上拟合。训练读取已编码的样本，转为张量、组批和补齐，然后执行前向计算、损失计算、反向传播和权重保存。
 
@@ -73,3 +64,23 @@ head -n 1 artifacts/hstu/retrieval/data/train.txt | python3 -m json.tool
 ## 使用边界
 
 准备数据的 TXT 是 UTF-8 JSON Lines，文件扩展名不能用来判断是否为原始日志或训练样本；须依据模块协议。指纹是内容摘要，用于发现数据被改动或模型/目录误配，不代替业务字段校验。改变原始数据、切分或观察窗口应重新准备新目录，不手动修改清单以绕过检查。
+
+## 代码组织
+
+```text
+common/
+├── items/                 # 商品向量准备与读取
+│   ├── synthetic.py       # 模拟商品内容
+│   ├── preprocessing.py   # 用训练集统计量标准化向量
+│   ├── prepare.py         # 准备共享商品数据
+│   └── dataset.py         # 读取商品向量
+├── schema.py              # 跨任务数据协议
+├── samples.py             # 样本切分文件与准备清单
+├── sample_checks.py       # 离线核对样本和清单
+├── sequences.py           # 按目标时间截取历史
+├── json_io.py             # 读写 JSON Lines 记录
+├── validation.py          # 校验整数参数
+├── cli.py                 # 默认产物路径与切分参数
+├── training.py            # 训练参数校验与数据加载
+└── runtime.py             # 设备选择与报告写入
+```

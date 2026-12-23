@@ -82,6 +82,7 @@ class TrainingOutput:
         :param model: 要保存当前参数和缓冲区的模型。
         :param epoch_state: 与最优模型一起保存的轮次、指标等关键字字段。
         """
+        # 保存时切断计算图并把参数移到 CPU，使权重文件可以在不同设备上加载。
         weights = {key: value.detach().cpu() for key, value in model.state_dict().items()}
         checkpoint = dict(self.metadata, model_state=weights, **epoch_state)
         torch.save(checkpoint, self.best_path)

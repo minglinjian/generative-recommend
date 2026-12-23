@@ -16,8 +16,8 @@ from onerec.training.cli import add_session_inputs, training_parser
 from onerec.training.supervised import MAX_GRAD_NORM, setup_training, validate
 
 from ..model import OneRecV2
-from ..reward.simulator import Simulator
-from .policy import gbpo
+from onerec.reward.simulator import Simulator
+from onerec.training.losses import gbpo
 from .rollout import add_exposure_options, rollout
 
 

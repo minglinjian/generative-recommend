@@ -15,9 +15,11 @@ def attention_mask(groups: Tensor, timestamps: Tensor) -> Tensor:
     :param timestamps: 各位置对应的时间戳 [B,L]，单位为秒。
     """
     valid = groups.ne(0)
+    # 广播成 [批次,查询位置,键位置]，每一行表示一个查询能读取哪些列。
     query, key = groups.unsqueeze(2), groups.unsqueeze(1)
     static_key = (key == TokenGroup.PROFILE) | (key == TokenGroup.STATIC)
     dynamic_query = (query == TokenGroup.REALTIME) | (query == TokenGroup.TARGET)
+    # 严格早于查询的实时事件才能作为历史，同一时刻的不同位置不能靠排列顺序互相读取。
     earlier = timestamps.unsqueeze(1) < timestamps.unsqueeze(2)
     diagonal = torch.eye(groups.shape[1], dtype=torch.bool, device=groups.device).unsqueeze(0)
     allowed = static_key | (dynamic_query & key.eq(TokenGroup.REALTIME) & earlier) | diagonal

@@ -20,9 +20,9 @@
 
 ## 从哪里开始
 
-- [V1 实验指南](v1/guide.md)和 [V2 实验指南](v2/guide.md)各自包含数据准备、训练、奖励验证、对齐、评估、推理和消融实验。只读其中一份就可以跑通对应版本。
-- 同时跑两版时，共用[数据准备与跨版本对照](guide.md)中的会话。在 `artifacts/onerec/` 下，`shared/data/` 存放共享会话，`v1/` 和 `v2/` 分别存放各自的模型，`output/` 存放对照报告。
-- 两版共用[数据协议](data/schema.md)、[用户特征](features/context.py)、[批次组装](features/batching.py)、[模型基类](modules/base.py)、[监督训练框架](training/supervised.py)、[列表生成](modules/generation.py)和[评估](eval/evaluate.py)。评估与推理根据权重选择模型，手动实验请显式指定配套目录和权重。
+先[准备共享会话](guide.md#完整实验)，再按上表选择版本。两版只需准备一次数据。训练完成后可在同一测试集上做[多模型对照](guide.md#多模型对照)。
+
+想理解模型怎样逐位生成一屏视频，先读[列表生成原理](theory.md)。具体字段见[数据协议](data/schema.md)，组批与参数更新见[训练代码导读](guide.md#从哪里读训练代码)。
 
 ## 代码组织
 
@@ -30,14 +30,29 @@
 
 ```
 onerec/
-├── data/          # 样本与特征协议、模拟与准备（schema.py 为协议总入口）
-├── features/      # 特征编码器与批次组装（只依赖 data 与公共库）
-├── modules/       # 共享组件：OneRecBase、稀疏专家与列表生成器（不依赖 v1/v2）
-├── training/      # 共享训练框架：监督循环、CLI 参数与 checkpoint（不依赖 v1/v2）
-├── v1/  v2/       # 各版本模型与实验，只 import 共享层，不互相 import
-└── eval/          # 应用入口与评估工具：评估、推理导出、对照实验与列表指标
+├── data/                 # 样本与特征协议、模拟与准备（schema.py 为协议总入口）
+├── features/             # 特征编码器与批次组装（只依赖 data 与公共库）
+├── modules/              # 模型组件
+│   ├── base.py           # OneRecBase 模型基类
+│   ├── decoder.py        # ContextProcessor、LazyBlock
+│   ├── moe.py            # SparseMoE、BalancedMoE
+│   └── generation.py     # 列表生成器
+├── reward/               # 奖励计算
+│   ├── model.py          # 列表奖励模型
+│   ├── simulator.py      # 用户反馈模拟器
+│   └── percentile.py     # 观看时长分位数
+├── training/             # 训练与对齐
+│   ├── supervised.py     # 监督训练与验证
+│   ├── policy.py         # 策略采样与重放
+│   ├── advantages.py     # 逐视频优势计算
+│   ├── losses.py         # DPO、GBPO 损失
+│   ├── checkpoint.py     # 权重保存路径与模型恢复
+│   └── cli.py            # 公共命令行参数
+├── v1/                   # V1 模型组装、奖励模型训练与 IPA 对齐
+├── v2/                   # V2 模型组装、模拟反馈验证与 GBPO 对齐
+└── eval/                 # 评估、推理导出、对照实验与列表指标
 ```
 
-- **共享层不 import 版本层**，仅两个已声明的引用点：`training/checkpoint.py` 的模型注册中心（`restore` 按架构字段与配置一致性分发），以及 `training/supervised.py` 对 V2 专家偏置更新钩子 `balance_experts` 的调用。
+- 独立组件按职责组织，由各版本的模型和训练流程组合调用。共享层仅在 `training/checkpoint.py` 中导入具体版本的模型，用于按架构恢复权重。
 - `eval/benchmark.py` 是对照实验入口，会读取 TIGER 模块的训练实现，不属于推荐模型链路。
 - 数据准备与特征编码的分工见 [data/schema.md](data/schema.md) 的"特征分桶协议"一节。

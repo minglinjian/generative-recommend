@@ -9,9 +9,9 @@ from torch import Tensor
 from onerec.training.cli import DATA, V2_SFT
 from onerec.modules.generation import Generator
 
-from ..reward.simulator import Simulator
-from .advantages import advantages
-from .policy import Exposure, sample
+from onerec.reward.simulator import Simulator
+from onerec.training.advantages import advantages
+from onerec.training.policy import Exposure, sample
 
 
 def add_exposure_options(parser: ArgumentParser) -> None:
@@ -29,7 +29,7 @@ def rollout(
     requests = [simulator.sample(user, limit) for user in users]
     histories = [row['history'] for row in requests]
     contexts = [row['context'] for row in requests]
-    exposure = sample(generator, histories, contexts)
+    exposure = sample(generator, contexts)
     feedback = [simulator.expose(u, items) for u, items in zip(users, exposure.items)]
     scores = torch.tensor([f[1] for f in feedback])
     dislikes = torch.tensor([f[2] for f in feedback])

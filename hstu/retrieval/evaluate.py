@@ -24,6 +24,7 @@ def evaluate(model: HSTURetriever, loader: DataLoader) -> dict[str, float]:
             total += F.cross_entropy(scores, targets, reduction='sum').item()
             # 同分以商品内部索引升序打破，保持结果可复现。
             order = scores.argsort(dim=1, descending=True, stable=True)
+            # 每行恰有一个目标，取命中列并加一，把从零开始的下标转成从一开始的名次。
             ranks = (order == targets[:, None]).nonzero()[:, 1] + 1
             reciprocal += (1. / ranks).sum().item()
             count += len(targets)

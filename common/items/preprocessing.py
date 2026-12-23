@@ -8,6 +8,7 @@ def fit_standardizer(training: Tensor) -> tuple[Tensor, Tensor]:
     :param training: 只含训练集商品的浮点矩阵 [N,D]。
     :return: 均值和总体标准差两个 [D] 向量，标准差下限为 1e-6。
     """
+    # 每列单独统计训练集尺度。常量列的标准差为零，设置下限可避免标准化时除零。
     return training.mean(dim=0), training.std(dim=0, unbiased=False).clamp_min(1e-6)
 
 

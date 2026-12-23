@@ -2,41 +2,24 @@
 
 [模块首页](README.md) · [V1 完整指南](v1/guide.md) · [V2 完整指南](v2/guide.md) · [数据协议](data/schema.md)
 
-只跑一个版本时，直接打开对应指南即可。比较两版时，先准备一次数据，再分别训练，最后在同一批测试请求上比较。
+首次运行请从[准备会话数据](#完整实验)开始。已有共享数据可直接[选择训练版本](#分别训练)，已有所有模型可运行[多模型对照](#多模型对照)。
 
 ## 从哪里读训练代码
 
-先看 [training/supervised.py](training/supervised.py) 的 `train()`。每批数据包含用户特征 `source`、右移后的解码输入 `inputs` 和监督目标 `targets`。训练循环先计算有效 SID 码位的交叉熵，再加入专家负载均衡损失，反向传播、裁剪梯度并更新参数。每轮结束后，按验证集交叉熵保存最优模型。
-
-- 查看单条样本，读 [dataset.py](data/dataset.py) 的 `build_sample()`。[准备程序](data/prepare.py) 调用它生成每条会话样本。先用 `history_end` 截断历史，再计算画像、长短期行为和已观看商品，最后合入目标列表和奖励。在训练循环前查看 `rows[0]['context']['profile']` 即可看到首条样本的画像。
-- DataLoader 通过 `collate_fn` 调用 [features/batching.py](features/batching.py) 的 `batch()`。[collate_user_features()](data/dataset.py) 按画像字段顺序生成 `source.profile`，每行对应一条请求。
-- 查看模型如何预测目标码位，读 [modules/base.py](modules/base.py) 的 `log_probability()`。
-- 查看权重保存和加载时核对的配置，读 [training/checkpoint.py](training/checkpoint.py)。
+1. [准备程序](data/prepare.py)调用 [build_sample()](data/dataset.py)，按 `history_end` 截断历史并构造画像、行为、目标列表和奖励。
+2. [training_batch()](features/batching.py)补齐长短期行为，返回用户特征、右移输入和目标。[UserEncoder](features/context.py)拼接三路表示。
+3. [监督训练](training/supervised.py)计算有效码位的交叉熵。V1 可加入专家均衡损失，V2 在参数更新后调整路由偏置。两版都按验证集交叉熵选模。
+4. [权重加载](training/checkpoint.py)按架构恢复模型。[模型基类](modules/base.py)的 `log_probability()` 计算整份列表的对数概率。
 
 ## 完整实验
 
-在项目根目录执行，默认使用 CPU。已有 Python 3.9 以上版本及项目依赖时跳过安装。
-
-```bash
-python3 -m venv /tmp/generative-recommend-venv
-source /tmp/generative-recommend-venv/bin/activate
-python3 -m pip install -e '.[dev]'
-```
+先完成[环境准备](../README.md#环境准备)，以下命令都在项目根目录执行。
 
 ### 1. 准备会话数据
 
 V1 和 V2 只需准备一次数据。如果 `artifacts/onerec/shared/data/` 已有配套模拟会话，跳过整个第 1 步。
 
-**准备商品目录。** 如果已有同一批商品的 `artifacts/rqkmeans/data/items.txt` 和 `artifacts/rqkmeans/output/catalog.json`，跳过下面这组命令。也可以用 RQ-VAE 导出的配套向量和目录替换这两个输入。
-
-```bash
-python3 -m rqkmeans.data.prepare --output-dir artifacts/rqkmeans/data --n-items 320
-python3 -m common.sample_checks artifacts/rqkmeans/data
-python3 -m rqkmeans.train \
-  --train-file artifacts/rqkmeans/data/train.txt \
-  --output-dir artifacts/rqkmeans/model --codebook-size 4 --iterations 5
-python3 -m rqkmeans.export --checkpoint artifacts/rqkmeans/model/model.pt --data artifacts/rqkmeans/data/items.txt --output-dir artifacts/rqkmeans/output
-```
+**准备商品目录。** 按 [RQ-KMeans 指南第 1 至 3 步](../rqkmeans/guide.md#最小完整示例)生成 `artifacts/rqkmeans/data/items.txt` 和 `artifacts/rqkmeans/output/catalog.json`。已有配套文件可直接复用。使用 [RQ-VAE](../rqvae/guide.md#最小完整示例) 时，同时替换下面的两个输入路径。
 
 **生成模拟会话。** 同一批商品只需运行一次。
 
@@ -47,11 +30,14 @@ python3 -m onerec.data.prepare \
   --output-dir artifacts/onerec/shared/data
 ```
 
-打开 `shared/data/sessions.txt` 看第一行。默认每次请求展示 5 个视频，每个视频都有观看时长和点赞记录。再看 `shared/data/meta.txt` 的 `counts`，训练、验证、测试三份样本都应非空。后续步骤共用这份数据。想知道一行样本如何对应用户历史和目标列表，可以跟着[测试集第一条样本](data/schema.md#还原一次测试请求)看。
+打开 `artifacts/onerec/shared/data/sessions.txt` 看第一行。默认每次请求展示 5 个视频，每个视频都有观看时长和点赞记录。再看 `artifacts/onerec/shared/data/meta.txt` 的 `counts`，训练、验证、测试三份样本都应非空。后续步骤共用这份数据。想知道一行样本如何对应用户历史和目标列表，可以跟着[测试集第一条样本](data/schema.md#还原一次测试请求)看。
 
 `--max-history` 只限制商品 ID 历史长度。短期窗口保留最近 `--short-limit` 条曝光，长期窗口从更早的记录中选取最近 `--long-limit` 条有效行为。活跃度按请求前全部已成熟的观看记录计算。
 
-准备时用 `--min-reward`（默认 0.4）筛选监督样本。`train.txt` 保存编码后的特征、解码输入和标签，`reward_train.txt` 保留训练期内有历史且反馈在训练截止前或截止时成熟的曝光特征和奖励，不受奖励阈值限制，`requests_train.txt` 供偏好采样，`tiger_train.txt` 供单商品对照。训练从样本目录的 `config.txt` 读取模型维度，按 `validation.txt` 选模。`test.txt` 留给独立评估。
+准备时用 `--min-reward`（默认 0.4）筛选监督训练和单商品对照样本。奖励训练与偏好采样保留低奖励会话，详见[样本与切分协议](data/schema.md#traintxtvalidationtxttesttxt)。
+
+- 准备数据时用 `--users`、`--sessions`、`--session-size` 调整用户数、每人请求数、列表长度，默认分别为 32、28、5。
+- `--short-limit` 和 `--long-limit` 默认是 20 和 100。训练时可加 `--user-id`，训练集外的用户映射为未知。
 
 ## 分别训练
 
@@ -77,7 +63,9 @@ python3 -m onerec.eval.benchmark \
   --output-dir artifacts/onerec/output
 ```
 
-打开 `artifacts/onerec/output/comparison.json`，按下面的顺序读。
+## 评估指标
+
+单模型评估和 `artifacts/onerec/output/comparison.json` 使用相同的列表指标。
 
 | 检查什么 | 看哪些字段 | 怎么判断 |
 |---|---|---|
@@ -88,7 +76,7 @@ python3 -m onerec.eval.benchmark \
 
 默认测试集只有 32 次请求。先比较 `dense` 和 `moe`，再比较 `moe` 和 `alignment`，把专家网络与偏好学习的影响分开看。
 
-比较 `v2` 和 `gbpo` 可以观察模拟曝光对齐前后的变化。使用全量脚本时，同一份报告还包含两版的特征消融结果。
+比较 `v2` 和 `gbpo` 可以观察模拟曝光对齐前后的变化。
 
 ## 接入自己的会话
 

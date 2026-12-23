@@ -1,6 +1,6 @@
 """固定点击样本的加载、历史编码与批次组装。"""
 from collections.abc import Sequence
-from typing import Optional, Union, cast, overload
+from typing import Union, cast, overload
 
 import torch
 from torch.utils.data import Dataset
@@ -85,12 +85,12 @@ class RetrievalDataset(Dataset):
 def load_data(
     directory: FilePath,
     *,
-    split_files: Optional[SplitFiles] = None,
+    split_files: SplitFiles,
 ) -> tuple[dict[str, RetrievalDataset], ItemIndex, JsonRow]:
     """加载包含历史和目标的点击样本。
 
     :param directory: 保存输入配置及关联文件的目录。
-    :param split_files: 可选，只读取映射中列出的切分，省略整个映射时读取目录中的全部切分。
+    :param split_files: 按切分名称指定的样本文件路径。
     :return: 按切分组织的点击数据集、商品索引和输入配置。
     """
     examples, index, config = load_examples(directory, split_files)

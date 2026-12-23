@@ -15,7 +15,7 @@ from onerec.training.checkpoint import REWARD, output_for
 from onerec.training.cli import DATA, add_model_dimensions, training_parser
 from onerec.training.supervised import MAX_GRAD_NORM, dimensions, setup_training
 from .evaluate import evaluate
-from .model import RewardModel
+from onerec.reward.model import RewardModel
 
 
 def train(args: Namespace) -> None:

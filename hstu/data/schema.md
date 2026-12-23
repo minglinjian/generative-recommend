@@ -108,7 +108,7 @@ flowchart TD
 |---|---|
 | `ItemIndex` | 把任意外部 Item ID 转成连续 embedding 索引；内部 0 有特殊用途 |
 | `validate_candidates()` | 检查候选非空、不重复、都在 Item 库里 |
-| `EventLog.load()` | 读四份 TXT，并调用构造函数建立日志对象 |
+| `EventLog.load()` | 显式传入 `items`、`requests`、`feedback` 和 `meta_file` 四个路径。标准文件名可用 `event_paths(directory)` 生成 |
 | `EventLog.__init__()` | 检查曝光/反馈是否合法，并建立便于查标签和查历史的索引 |
 | `EventLog.references()` | 固定请求归属、严格历史截止位置及成熟标签 |
 | `EventLog.examples()` | 调用公共切片逻辑展开指定长度样本，供手算测试和调试 |

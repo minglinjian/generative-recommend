@@ -101,7 +101,6 @@ def main() -> None:
     parser.add_argument('--alignment', type=Path, default=ALIGNED, help='偏好对齐后的生成模型权重')
     parser.add_argument('--v2', type=Path, help='可选的 V2 监督模型权重')
     parser.add_argument('--gbpo', type=Path, help='可选的 V2 对齐权重')
-    parser.add_argument('--ablation', type=Path, nargs='+', help='额外消融权重，使用各自的父目录名作报告键')
     args = parser.parse_args()
     variants = [name for name in ('dense', 'moe', 'alignment', 'v2', 'gbpo') if getattr(args, name)]
     setup_training(args)
@@ -109,11 +108,6 @@ def main() -> None:
     integer(args.beam_width, '对照搜索宽度', len(data.rows[0]['target']))
     with reserve_output_dir(args.output_dir):
         models = {name: restore(getattr(args, name), data.catalog) for name in variants}
-        for path in args.ablation or []:
-            name = path.parent.name
-            if name in models or name == 'tiger':
-                raise ValueError('消融实验目录名不能与其他模型重复')
-            models[name] = restore(path, data.catalog)
         if len({model.config['max_history'] for model in models.values()}) != 1:
             raise ValueError('对照模型的最大历史长度须一致')
         torch.manual_seed(args.seed)

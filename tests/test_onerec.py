@@ -5,23 +5,19 @@ import pytest
 import torch
 
 from common.samples import Split
-from onerec.v1.alignment.losses import dpo
+from onerec.training.losses import dpo
 from onerec.features.batching import batch
 from onerec.data.sessions import WEIGHTS, build_samples
 from onerec.modules.generation import Generator
 from onerec.eval.metrics import metrics
 from onerec.v1.model import OneRecV1
 from onerec.modules.moe import SparseMoE
-from semantic_ids.catalog import Catalog
 from semantic_ids.vocabulary import Vocabulary
 
 
-@pytest.fixture
-def catalog():
-    return Catalog([10, 20, 30, 40, 50], [[0], [0], [1], [1], [2]], [3])
+def test_cross_boundary_feedback_and_skips(request_data):
+    catalog, _, _, _ = request_data
 
-
-def test_cross_boundary_feedback_and_skips(catalog):
     def session(start, end):
         return dict(user_id=1, session_id=start, timestamp=start, mature_at=end, videos=[
             dict(item_id=10, duration=15, watch=10, liked=True),
@@ -38,34 +34,40 @@ def test_cross_boundary_feedback_and_skips(catalog):
 
 
 @pytest.mark.parametrize('experts', [0, 3])
-def test_beam_score_matches_teacher_forcing(catalog, experts):
-    model = OneRecV1(catalog.vocabulary.size, len(catalog.sizes), 2, experts=experts, dropout=0.)
+def test_beam_score_matches_teacher_forcing(request_data, history_requests, experts):
+    catalog, windows, _, _ = request_data
+    model = OneRecV1(catalog.vocabulary.size, len(catalog.sizes), 2, windows=windows, experts=experts, dropout=0.)
     generator = Generator(model, catalog)
-    histories = [[10], [10, 20, 30]]
-    choices = generator.recommend(histories, beam_width=3, filter_history=True)
+    requests = history_requests[::2]
+    histories = [r['history'] for r in requests]
+    contexts = [r['context'] for r in requests]
+    choices = generator.recommend(histories, contexts=contexts, beam_width=3, filter_history=True)
     assert model.training
     model.eval()
-    for history, group in zip(histories, choices):
+    for request, group in zip(requests, choices):
         for choice in group:
             assert len(set(choice['items'])) == 2
-            assert not set(choice['items']).intersection(history)
-            tensors = batch(catalog, [dict(history=history, target=choice['items'])], 20)
+            assert not set(choice['items']).intersection(request['history'])
+            tensors = batch(catalog, [dict(**request, target=choice['items'])])
             source, inputs, labels = tensors
             assert inputs[0, ::3].tolist() == [Vocabulary.bos] * 2
             assert labels[0, 2] == Vocabulary.pad
             assert model.log_probability(*tensors).item() == pytest.approx(choice['score'], abs=1e-5)
     with pytest.raises(ValueError, match='不足'):
-        generator.recommend([[10, 20, 30, 40]], filter_history=True)
+        last = history_requests[-1]
+        generator.recommend([last['history']], contexts=[last['context']], filter_history=True)
 
 
-def test_causal_mask_and_history_padding(catalog):
-    model = OneRecV1(catalog.vocabulary.size, len(catalog.sizes), 2).eval()
-    rows = [dict(history=[10], target=[20, 30]), dict(history=[10, 30], target=[20, 40])]
-    source, inputs, _ = batch(catalog, rows, 20)
+def test_causal_mask_and_history_padding(request_data, history_requests):
+    catalog, windows, _, _ = request_data
+    model = OneRecV1(catalog.vocabulary.size, len(catalog.sizes), 2, windows=windows).eval()
+    rows = [dict(**history_requests[0], target=[20, 30]), dict(**history_requests[1], target=[20, 40])]
+    source, inputs, _ = batch(catalog, rows)
     first = model(source, inputs)
     inputs[0, -1] = inputs[1, -1]
     torch.testing.assert_close(model(source, inputs)[0, :-1], first[0, :-1])
-    torch.testing.assert_close(model(source[:1, :2], inputs[:1])[0, :-1], first[0, :-1])
+    single, _, _ = batch(catalog, rows[:1])
+    torch.testing.assert_close(model(single, inputs[:1])[0, :-1], first[0, :-1])
 
 
 def test_sparse_routing_and_gradients():

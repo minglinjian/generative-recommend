@@ -4,40 +4,12 @@ from typing import Any
 
 import torch
 from torch import Tensor, nn
-from torch.nn import functional as F
 
 from onerec import V2
-from onerec.data.schema import Source
+from onerec.data.schema import FeatureBatch
 from onerec.modules.base import OneRecBase
-
-from .context import ContextProcessor
-from .moe import BalancedMoE
-
-
-class LazyBlock(nn.Module):
-    def __init__(self, width: int, heads: int, hidden: int, dropout: float) -> None:
-        super().__init__()
-        self.heads = heads
-        self.query = nn.Linear(width, width, bias=False)
-        self.out = nn.Linear(width, width, bias=False)
-        self.attention = nn.MultiheadAttention(width, heads, dropout, batch_first=True)
-        self.cross_norm = nn.LayerNorm(width)
-        self.self_norm = nn.LayerNorm(width)
-        self.ffn_norm = nn.LayerNorm(width)
-        self.dropout = nn.Dropout(dropout)
-        self.ffn: nn.Module = nn.Sequential(nn.Linear(width, hidden), nn.ReLU(),
-                                            nn.Dropout(dropout), nn.Linear(hidden, width))
-
-    def forward(self, x: Tensor, kv: Tensor, valid: Tensor, causal: Tensor) -> Tensor:
-        batch, length, width = x.shape
-        # 将查询头按 KV 头分组，利用广播共享历史，兼容 PyTorch 2.2。
-        groups = kv.size(1)
-        q = self.query(self.cross_norm(x)).view(batch, length, groups, self.heads // groups, -1)
-        context = F.scaled_dot_product_attention(q.permute(0, 2, 3, 1, 4), kv, kv, attn_mask=valid)
-        x = x + self.dropout(self.out(context.permute(0, 3, 1, 2, 4).reshape_as(x)))
-        h = self.self_norm(x)
-        x = x + self.dropout(self.attention(h, h, h, attn_mask=causal, need_weights=False)[0])
-        return x + self.dropout(self.ffn(self.ffn_norm(x)))
+from onerec.modules.decoder import ContextProcessor, LazyBlock
+from onerec.modules.moe import BalancedMoE
 
 
 class OneRecV2(OneRecBase):
@@ -65,7 +37,7 @@ class OneRecV2(OneRecBase):
         for block in self.blocks:
             block.ffn = BalancedMoE(d_model, dim_feedforward, experts, top_k, dropout)
 
-    def encode(self, source: Source) -> tuple[Tensor, Tensor]:
+    def encode(self, source: FeatureBatch) -> tuple[Tensor, Tensor]:
         tokens, padding = self.context(source)
         return self.history(tokens), padding
 
@@ -73,6 +45,7 @@ class OneRecV2(OneRecBase):
         x = self._embed(decoder_input, self.target_positions)
         length = x.size(1)
         causal = torch.ones(length, length, dtype=torch.bool, device=x.device).triu(1)
+        # 将上下文拆为 [批次,键值头,1,序列长度,头维度]，单例轴让同组查询头共享上下文。
         kv = memory.view(*memory.shape[:2], self.kv_heads, 1, -1).transpose(1, 2).transpose(2, 3)
         valid = ~source_padding[:, None, None, None, :]
         for block in self.blocks:
@@ -83,10 +56,8 @@ class OneRecV2(OneRecBase):
         usage = [b.ffn.usage.tolist() for b in self.blocks if isinstance(b.ffn, BalancedMoE)]
         return self.output.weight.new_zeros(()), usage
 
-    @torch.no_grad()
     def balance_experts(self) -> None:
         """每次参数更新后只调整一次，采样和验证时保持策略固定。"""
         for block in self.blocks:
             if isinstance(block.ffn, BalancedMoE):
-                layer = block.ffn
-                layer.bias.add_((layer.usage.mean() - layer.usage).sign(), alpha=self.config['bias_step'])
+                block.ffn.update_bias(self.config['bias_step'])

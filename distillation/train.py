@@ -26,6 +26,8 @@ DEFAULT_TEACHER = MTGR / 'teacher/best.pt'
 def train(
     data_dir: FilePath,
     output_dir: FilePath,
+    *,
+    split_files: SplitFiles,
     teacher_checkpoint: Optional[FilePath] = None,
     method: str = 'none',
     feature_metric: str = 'mse',
@@ -39,12 +41,12 @@ def train(
     dropout: float = .1,
     seed: int = 42,
     threads: int = 1,
-    split_files: Optional[SplitFiles] = None,
 ) -> dict[str, object]:
     """用验证集真实标签的 BCE 选择学生模型，使不同蒸馏方式使用同一选模标准。
 
-    :param data_dir: 包含输入配置与固定切分文件的目录。
+    :param data_dir: 保存输入配置的目录。
     :param output_dir: 写入本次产物的目录，须不存在或为空。
+    :param split_files: 按切分名称指定的样本文件路径。
     :param teacher_checkpoint: 启用蒸馏时必填的教师权重路径，纯监督训练时须省略。
     :param method: 可选，选择纯监督、输出分数蒸馏、特征蒸馏或请求内关系蒸馏。
     :param feature_metric: 可选，学生与教师隐藏向量的差异度量。
@@ -58,7 +60,6 @@ def train(
     :param dropout: 可选，训练时随机丢弃激活值的概率。
     :param seed: 可选，控制随机初始化或抽样顺序的种子。
     :param threads: 可选，CPU 计算使用的线程数。
-    :param split_files: 可选，只读取映射中列出的切分，仅使用训练和验证文件。
     :return: 本次实验的最优轮次、验证结果及运行配置。
     """
     if method not in ('none', 'logit', 'feature', 'relation') or feature_metric not in ('mse', 'cosine'):
@@ -82,7 +83,7 @@ def train(
         raise ValueError('纯 BCE 基线无需 Teacher checkpoint')
 
     datasets, index, inputs = load_data(
-        data_dir, max_tokens, split_files=training_files(data_dir, split_files))
+        data_dir, max_tokens, split_files=training_files(split_files))
     features = inputs['feature_state']
     baseline = inputs['baseline']
     max_history = inputs['max_history']

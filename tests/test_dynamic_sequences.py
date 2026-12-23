@@ -2,10 +2,11 @@
 
 import pytest
 
+from hstu.data.cli import event_paths
 from common.sample_checks import check_samples
 from common.json_io import read_lines, write_lines
 from common.sequences import build_sample, slice_history
-from common.samples import Split
+from common.samples import Split, split_paths
 from hstu.data.checks import validate_references
 from hstu.data.events import EventLog
 from hstu.retrieval.data.prepare import click_references
@@ -26,7 +27,7 @@ def test_tiger_windows_are_encoded_during_preparation(tmp_path):
     for limit in (2, 4):
         data = tmp_path / str(limit)
         prepare_tiger(data, tmp_path / 'catalog.json', sequences_path=tmp_path / 'users.json', max_history=limit)
-        samples, _, config = load_tiger(data)
+        samples, _, config = load_tiger(data, split_files=split_paths(data), catalog_file=data / 'catalog.json')
         assert config['max_history'] == limit
         assert samples[Split.TEST][0]['source'] == list(catalog.encode_history([10, 20, 30, 40, 50], limit))
         assert samples[Split.TEST][0]['target'] == 10
@@ -50,8 +51,8 @@ def event_data(path):
 @pytest.mark.parametrize('prepare,load', [(prepare_rank, load_rank), (prepare_recall, load_recall)])
 def test_hstu_prepared_history_and_fixed_time_boundaries(tmp_path, prepare, load):
     event_data(tmp_path / 'raw')
-    prepare(tmp_path / 'raw', tmp_path / 'data', max_history=4)
-    datasets, _, config = load(tmp_path / 'data')
+    prepare(tmp_path / 'data', **event_paths(tmp_path / 'raw'), max_history=4)
+    datasets, _, config = load(tmp_path / 'data', split_files=split_paths(tmp_path / 'data'))
     assert config['max_history'] == 4
     for split in Split.ALL:
         rows = read_lines(tmp_path / 'data' / f'{split}.txt')
@@ -88,7 +89,7 @@ def test_invalid_history_lengths(length):
 
 def test_history_and_target_tampering_are_rejected(tmp_path):
     event_data(tmp_path / 'raw')
-    prepare_recall(tmp_path / 'raw', tmp_path / 'data', max_history=2)
+    prepare_recall(tmp_path / 'data', **event_paths(tmp_path / 'raw'), max_history=2)
     sequence_path = tmp_path / 'data/test.txt'
     original = sequence_path.read_text()
     rows = read_lines(sequence_path)
@@ -96,9 +97,9 @@ def test_history_and_target_tampering_are_rejected(tmp_path):
     sequence_path.unlink()
     write_lines(sequence_path, rows)
     with pytest.raises(ValueError, match='指纹'):
-        check_samples(tmp_path / 'data')
+        check_samples(tmp_path / 'data', split_files=split_paths(tmp_path / 'data'))
     sequence_path.write_text(original)
-    log = EventLog.load(tmp_path / 'raw')
+    log = EventLog.load(**event_paths(tmp_path / 'raw'))
     splits = {s: click_references(log, s) for s in Split.ALL}
     row = splits[Split.TRAIN][1]
     row['history_end'] = row['position'] + 1
@@ -127,7 +128,8 @@ def test_tiger_dataset_does_not_reencode(tmp_path, monkeypatch):
         return original(self, history, max_history)
 
     monkeypatch.setattr(Catalog, 'encode_history', record)
-    pairs, catalog, _ = load_tiger(tmp_path / 'data')
+    data = tmp_path / 'data'
+    pairs, catalog, _ = load_tiger(data, split_files=split_paths(data), catalog_file=data / 'catalog.json')
     dataset = SequenceDataset(pairs['test'])
     assert calls == []
     dataset[0]

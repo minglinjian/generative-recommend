@@ -45,7 +45,7 @@ def train(args: Namespace) -> None:
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
     training = load_sessions(args.exposures_file)
     supervised = read_lines(args.train_file)
-    collate_pairs = partial(preference_batch, catalog, max_history=model.config['max_history'])
+    collate_pairs = partial(preference_batch, catalog)
     ntp_loader = training_loader(supervised, args.batch_size, args.seed, collate_fn=training_batch)
     valid = load_sessions(args.validation_file)
     with reserve_output_dir(args.output_dir):

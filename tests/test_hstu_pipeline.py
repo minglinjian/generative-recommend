@@ -5,6 +5,8 @@ import math
 import pytest
 import torch
 
+from common.samples import split_paths
+from hstu.data.cli import event_paths
 from common.sample_checks import check_samples
 from hstu.data.events import EventLog, ItemIndex
 from hstu.ranking.metrics import multitask_metrics
@@ -43,15 +45,17 @@ def test_degenerate_metrics_and_invalid_inputs():
 def test_training_reload_data_binding_and_ranking(tmp_path):
     data, output = tmp_path / 'data', tmp_path / 'run'
     generate(data, n_users=4, n_items=12, days=60, candidates=3, seed=42)
-    prepare(data, tmp_path / "samples", max_history=8)
-    summary = train(tmp_path / "samples", output, epochs=2, d_model=8, nhead=2, num_layers=1, batch_size=32)
+    samples = tmp_path / 'samples'
+    files = split_paths(samples)
+    prepare(samples, **event_paths(data), max_history=8)
+    summary = train(samples, output, split_files=files, epochs=2, d_model=8, nhead=2, num_layers=1, batch_size=32)
     assert (output / 'best.pt').exists()
-    result = evaluate_checkpoint(output / 'best.pt', tmp_path / 'samples')
+    result = evaluate_checkpoint(output / 'best.pt', samples, split_files=files)
     assert result and 'test' not in summary
-    assert evaluate_checkpoint(output / 'best.pt', tmp_path / 'samples', 'validation') == summary['validation']
+    assert evaluate_checkpoint(output / 'best.pt', samples, 'validation', split_files=files) == summary['validation']
     model, state = load_ranker(output / 'best.pt')
     index = ItemIndex(state['item_ids'])
-    example = EventLog.load(data).examples('test', 8)[0]
+    example = EventLog.load(**event_paths(data)).examples('test', 8)[0]
     request = {key: example[key] for key in ('timestamp', 'history', 'candidates')}
     before = rank_request(model, index, request, [1, 1, 1], batch_size=1)
     reordered = dict(request, candidates=list(reversed(request['candidates'])))
@@ -65,7 +69,7 @@ def test_training_reload_data_binding_and_ranking(tmp_path):
     with pytest.raises(KeyError, match='99'):
         rank_request(model, index, dict(request, candidates=[99]), [1, 1, 1])
     with pytest.raises(ValueError, match='非空'):
-        train(tmp_path / "samples", output, epochs=1)
+        train(samples, output, split_files=files, epochs=1)
     path = tmp_path / 'samples/test.txt'
     lines = path.read_text().splitlines()
     item = json.loads(lines[0])
@@ -73,7 +77,7 @@ def test_training_reload_data_binding_and_ranking(tmp_path):
     lines[0] = json.dumps(item)
     path.write_text('\n'.join(lines) + '\n')
     with pytest.raises(ValueError, match='指纹'):
-        check_samples(tmp_path / 'samples')
+        check_samples(samples, split_files=files)
     bad = torch.load(output / 'best.pt', weights_only=True)
     bad['item_ids'] = bad['item_ids'][1:]
     torch.save(bad, tmp_path / 'bad.pt')
@@ -147,8 +151,9 @@ def test_prepare_removes_unlabeled_training_candidates(tmp_path):
                                       for i, t in [(0, 11), (2, 61), (3, 91)]
                                       for a in ['click', 'favorite', 'purchase']])
     from common.json_io import read_lines
-    prepare(raw, tmp_path / 'data', max_history=3)
-    result = train(tmp_path / 'data', tmp_path / 'model', epochs=1, d_model=8, num_layers=1)
+    prepare(tmp_path / 'data', **event_paths(raw), max_history=3)
+    result = train(tmp_path / 'data', tmp_path / 'model', split_files=split_paths(tmp_path / 'data'),
+                   epochs=1, d_model=8, num_layers=1)
     assert result['candidate_counts'] == dict(train=2, validation=2)
     assert result['training_candidate_count'] == 2
     assert all(all(row['mask']) for row in read_lines(tmp_path / 'data/train.txt'))

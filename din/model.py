@@ -86,6 +86,7 @@ class DINRanker(nn.Module):
             behaviors = x[b, history]
             query = candidates[:, None, :].expand(-1, len(behaviors), -1)
             keys = behaviors[None, :, :].expand(len(candidates), -1, -1)
+            # 对每个候选逐条比较历史：差向量保留方向，逐元素乘积刻画对应通道的共同激活。
             interactions = torch.cat((query, keys, query - keys, query * keys), dim=-1)
             weights = self.activation(interactions).squeeze(-1)
             # 窗口内的请求共享历史，但各自只能读取严格早于曝光的行为。

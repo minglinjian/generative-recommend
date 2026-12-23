@@ -8,8 +8,24 @@
 
 ## 从哪里开始
 
-| 我想做什么 | 阅读入口 |
-|---|---|
-| 换一段历史查看推荐 | [快速体验](guide.md#快速体验) |
-| 从数据准备开始跑一遍 | [完整实验](guide.md#最小完整示例) |
-| 理解目标右移和受约束搜索 | [算法原理与源码](theory.md) |
+[完整实验](guide.md#最小完整示例) · [快速体验](guide.md#快速体验) · [算法原理与源码](theory.md)
+
+## 代码组织
+
+```text
+tiger/
+├── data/              # 下一商品预测样本
+│   ├── schema.py      # 样本与推理结果协议
+│   ├── synthetic.py   # 模拟商品交互
+│   ├── sequences.py   # 构造历史与下一商品目标
+│   ├── prepare.py     # 绑定语义目录并准备样本
+│   └── dataset.py     # 读取已编码的序列
+├── model.py           # 逐码位预测商品语义 ID
+├── generation.py      # 按商品目录约束生成
+├── baselines.py       # 按训练前缀统计热门商品
+├── metrics.py         # 计算商品级推荐指标
+├── train.py           # 启动推荐模型训练
+├── epoch.py           # 使用右移的真实码字训练
+├── evaluate.py        # 评估下一商品推荐效果
+└── export.py          # 加载模型并导出推荐列表
+```

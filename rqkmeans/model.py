@@ -146,6 +146,7 @@ class BalancedRQKMeans:
         for centers, bias in zip(self.centers, self.biases):
             indices = self._assign(residual, centers, bias)
             codes.append(indices)
+            # 从每个样本减去本层命中的中心，下一层只编码尚未被前面各层解释的部分。
             residual -= centers[indices]
         return torch.stack(codes, dim=1)
 

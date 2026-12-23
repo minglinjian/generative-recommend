@@ -14,7 +14,7 @@ from semantic_ids.catalog import Catalog
 
 from ..alignment.rollout import add_exposure_options, rollout
 from ..model import OneRecV2
-from .simulator import Simulator
+from onerec.reward.simulator import Simulator
 
 
 @torch.no_grad()
@@ -42,6 +42,7 @@ def main() -> None:
         for users in batches(simulator.users, args.batch_size):
             _, advantage, rows = rollout(generator, simulator, users)
             records.extend(rows)
+            # 一条用户记录包含多件视频，正负反馈的统计单位是视频，因此按优势张量的元素数计数。
             total += advantage.numel()
             positive += int((advantage > 0).sum())
             negative += int((advantage < 0).sum())

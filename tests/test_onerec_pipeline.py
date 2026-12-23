@@ -37,7 +37,7 @@ def test_training_defaults_and_help(tmp_path):
     assert '--test-file' not in help_text and '--data-dir' not in help_text
 
 
-def test_pipeline(tmp_path, monkeypatch, capsys):
+def test_pipeline(tmp_path, monkeypatch, capsys, request_data):
     def run(module, *options):
         monkeypatch.setattr(sys, 'argv', [module.__name__, *map(str, options)])
         module.main()
@@ -124,7 +124,7 @@ def test_pipeline(tmp_path, monkeypatch, capsys):
                              and p['chosen_reward'] > p['rejected_reward'] for p in pairs)
         assert all(p['context'] == training[p['session_id']]['context'] for p in pairs)
         for field in ('chosen', 'rejected'):
-            scores = scorer(*encode_lists(catalog, pairs, scorer.config['max_history'], field))
+            scores = scorer(*encode_lists(catalog, pairs, field))
             torch.testing.assert_close(scores, torch.tensor([p[field + '_reward'] for p in pairs]))
     # V2 从同一准备目录启动，曝光前只能看到训练期已经成熟的观看记录。
     v2 = tmp_path / 'v2'
@@ -196,17 +196,19 @@ def test_pipeline(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     DATA.mkdir(parents=True)
     catalog.save(DATA / 'catalog.json')
+    _, _, profile, events = request_data
+    write_lines(tmp_path / 'filter.txt', [dict(profile=profile, timestamp=120, events=events[:3])])
     run(export, '--checkpoint', aligned / 'best.pt',
-        '--history', 10, 30, '--filter-history')
+        '--request', tmp_path / 'filter.txt', '--filter-history')
     assert not set(json.loads(capsys.readouterr().out)['recommendations'][0]['items']) & {10, 30}
     # 准备完成后，训练只依赖样本、清单与目录。
     (directory / 'sessions.txt').rename(tmp_path / 'raw.txt')
     assert load_sessions(exposure_file) == training_rows
 
 
-def test_restore_unknown_architecture_raises(tmp_path):
+def test_restore_unknown_architecture_raises(tmp_path, request_data):
     catalog = Catalog([10, 20, 30], [[0], [1], [2]], [3])
-    model = OneRecV1(vocab_size=64, sid_length=3, session_size=4)
+    model = OneRecV1(vocab_size=64, sid_length=3, session_size=4, windows=request_data[1])
     state = dict(version=VERSION, task=POLICY, catalog=catalog.fingerprint,
                  architecture='unknown', model_config=model.config,
                  model_state={k: v.detach().cpu() for k, v in model.state_dict().items()})

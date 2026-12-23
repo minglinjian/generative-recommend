@@ -49,6 +49,7 @@ class GradNorm(EqualWeighting):
         applied = self.weights.detach().clone()
         # 原始梯度已 detach，因此范数目标只对 weights 求导，不更新共享模型。
         norms = self.weights * gradients.norm(dim=1)
+        # 相对初始损失的比值越大，任务下降越慢，目标梯度范数随相对训练速度调整。
         rates = losses.detach() / self.initial_losses
         # 相对损失比高于均值表示学得较慢，应获得更大的目标梯度范数。
         # 目标整体 detach，避免优化器通过改变目标本身来降低平衡损失。

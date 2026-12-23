@@ -18,6 +18,7 @@ def evaluate(model: BalancedRQKMeans, normalized: Mapping[str, Tensor]) -> dict[
     """
     summary: dict[str, object] = dict(model_config=model.config)
     if Split.VALIDATION in normalized:
+        # 在标准化空间中，始终预测训练集均值等价于预测零向量，误差就是验证样本的均方值。
         summary['mean_baseline_validation_mse'] = float(normalized[Split.VALIDATION].square().mean())
     for name, subset in normalized.items():
         summary[f'num_{name}'] = len(subset)

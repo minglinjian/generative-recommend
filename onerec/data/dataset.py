@@ -13,7 +13,7 @@ from common.schema import ItemId
 from common.validation import integer
 from onerec.data.schema import (
     ACTIVITY, BEHAVIOR_SIZES, CATEGORIES, DAY, PROFILE_FIELDS, REGISTRATION,
-    FeatureBatch, FeatureConfig, Source, behavior_fields, validate_profile,
+    FeatureBatch, FeatureConfig, behavior_fields, validate_profile,
 )
 from semantic_ids.catalog import Catalog
 from semantic_ids.vocabulary import Vocabulary
@@ -77,7 +77,7 @@ def build_sample(
         short=list(events[boundary:]), long=older[-config['long_limit']:], skip_seconds=skip,
     )
 
-    # 仅历史模式也需要非空输入。全部跳过时用最近曝光兜底，不计入活跃度。
+    # 商品历史供过滤和 TIGER 对照使用。全部跳过时用最近曝光兜底，不计入活跃度。
     history = watched or [events[-1]['item_id']]
     if max_history is not None:
         history = history[-max_history:]
@@ -88,24 +88,8 @@ def build_sample(
     return SessionExample(**row, history=history, context=context)
 
 
-def collate_user_features(
-    catalog: Catalog, histories: Sequence[Sequence[ItemId]], max_history: int,
-    contexts: Optional[Sequence[UserContext]] = None,
-) -> Source:
-    """先按商品数截断历史，再编码并在右侧补齐。
-
-    :param catalog: 商品 ID 与消歧后 SID 的映射及配套词表。
-    :param histories: 一批按时间从早到晚排列的商品 ID 序列。
-    :param max_history: 每个请求最多保留的最近历史商品数。
-    :return: 三路用户特征，省略上下文时只返回商品历史矩阵。
-    """
-    history = pad_sequence([torch.tensor(catalog.encode_history(h, max_history)) for h in histories],
-                           batch_first=True, padding_value=Vocabulary.pad)
-    if contexts is None:
-        return history
-    if len(contexts) != len(histories):
-        raise ValueError('用户上下文与请求数量不符')
-
+def collate_user_features(catalog: Catalog, contexts: Sequence[UserContext]) -> FeatureBatch:
+    """按请求顺序编码画像与两段曝光，并在右侧补齐行为序列。"""
     # 整批没有长期行为时也保留特征维度。
     width = len(catalog.sizes) + len(BEHAVIOR_SIZES)
 
@@ -120,28 +104,24 @@ def collate_user_features(
     profile = torch.tensor([[c['profile'][key] for key in PROFILE_FIELDS] for c in contexts])
     short = pad_sequence([encode(c['short'], c) for c in contexts], batch_first=True)
     long = pad_sequence([encode(c['long'], c) for c in contexts], batch_first=True)
-    return FeatureBatch(history, [c['user_id'] for c in contexts], profile, short, long)
+    return FeatureBatch([c['user_id'] for c in contexts], profile, short, long)
 
 
 def encode_lists(
     catalog: Catalog,
     rows: Sequence[Union[CandidateList, Preference]],
-    max_history: int,
     field: str = 'target',
-) -> tuple[Source, Tensor]:
+) -> tuple[FeatureBatch, Tensor]:
     """返回用户输入和未展平的商品编码 [B,列表长度,SID 长度]。
 
     :param catalog: 商品 ID 与消歧后 SID 的映射及配套词表。
     :param rows: 含历史的监督样本、生成候选或偏好对，须提供 field 指定的列表。
-    :param max_history: 每个请求最多保留的最近历史商品数。
     :param field: 可选，要编码的列表字段，监督样本用 target，偏好对用 chosen 或 rejected。
     """
     if not rows:
         raise ValueError('候选列表批次不能为空')
-    if any(('context' in r) != ('context' in rows[0]) for r in rows):
-        raise ValueError('同一批次不能混用完整上下文和纯商品历史')
-    contexts = [r['context'] for r in rows] if 'context' in rows[0] else None
-    source = collate_user_features(catalog, [r['history'] for r in rows], max_history, contexts)
+    contexts = [r['context'] for r in rows]
+    source = collate_user_features(catalog, contexts)
     # 监督样本读 target，偏好样本由调用方选择 chosen 或 rejected。
     records: Sequence[Mapping[str, object]] = rows
     lists = [cast(list[ItemId], row[field]) for row in records]
@@ -152,11 +132,13 @@ def encode_lists(
     return source, codes
 
 
-def decoder_batch(source: Source, codes: Tensor) -> tuple[Source, Tensor, Tensor]:
+def decoder_batch(source: FeatureBatch, codes: Tensor) -> tuple[FeatureBatch, Tensor, Tensor]:
     # 每件商品独立插入已知 BOS，前一件的最后一个码字仍保留在上下文中。
     boundary = torch.full_like(codes[:, :, :1], Vocabulary.bos)
+    # 每件商品在输入端以 BOS 开始，监督端在对应末位放 PAD，跳过对下一个 BOS 的预测。
     inputs = torch.cat((boundary, codes), dim=2).flatten(1)
     targets = torch.cat((codes, torch.full_like(boundary, Vocabulary.pad)), dim=2).flatten(1)
+    # 同时删去末尾无需继续预测的输入和对应的 PAD，最后一个真实码字仍是监督目标。
     return source, inputs[:, :-1], targets[:, :-1]
 
 

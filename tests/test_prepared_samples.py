@@ -3,8 +3,9 @@
 import pytest
 import torch
 
+from hstu.data.cli import event_paths
 from common.sample_checks import check_samples
-from common.samples import Split, load_samples
+from common.samples import Split, load_samples, split_paths
 from hstu.data.events import EventLog
 from common.json_io import read_lines, write_lines
 from common.items.prepare import prepare_items
@@ -20,7 +21,7 @@ from hstu.data.synthetic import generate
 def test_quantization_txt_roundtrip_and_three_way_split(tmp_path):
     prepare_items(tmp_path/'a', n_items=100, input_dim=8)
     prepare_items(tmp_path/'b', n_items=100, input_dim=8)
-    parts, manifest = load_prepared_items(tmp_path/'a')
+    parts, manifest = load_prepared_items(tmp_path/'a', split_files=split_paths(tmp_path/'a'))
     assert {s: len(rows['item_ids']) for s, rows in parts.items()} == dict(train=80, validation=10, test=10)
     ids = [i for part in parts.values() for i in part['item_ids'].tolist()]
     assert sorted(ids) == list(range(100))
@@ -33,10 +34,10 @@ def test_quantization_txt_roundtrip_and_three_way_split(tmp_path):
     with pytest.raises(ValueError, match='非空'):
         prepare_items(tmp_path/'a', n_items=100)
     with pytest.raises(ValueError, match='任务'):
-        load_samples(tmp_path/'a', 'hstu_ranking')
+        load_samples(tmp_path/'a', 'hstu_ranking', split_files=split_paths(tmp_path/'a'))
     (tmp_path/'a/test.txt').write_text('{}\n')
     with pytest.raises(ValueError, match='指纹'):
-        check_samples(tmp_path/'a')
+        check_samples(tmp_path/'a', split_files=split_paths(tmp_path/'a'))
 
 
 def test_loading_uses_supplied_data_without_rechecking_fingerprints(tmp_path):
@@ -51,7 +52,7 @@ def test_loading_uses_supplied_data_without_rechecking_fingerprints(tmp_path):
     assert set(parts) == {Split.TEST}
     torch.testing.assert_close(parts[Split.TEST]['embeddings'][0], torch.tensor(rows[0]['embedding']))
     with pytest.raises(ValueError, match='指纹'):
-        check_samples(tmp_path / 'data', split_files=files)
+        check_samples(tmp_path / 'data', split_files={**split_paths(tmp_path / 'data'), **files})
 
 
 def test_duplicate_items_are_rejected_before_splitting(tmp_path):
@@ -71,12 +72,12 @@ def test_recall_strict_click_boundary_and_same_second(tmp_path):
                                     for i, t in enumerate([10, 49, 79])])
     write_lines(raw/'feedback.txt', [dict(request_id=i, item_id=item, action='click', timestamp=t)
                                     for i, item, t in [(0, 10, 11), (0, 20, 11), (1, 10, 50), (2, 20, 80)]])
-    prepare_recall(raw, tmp_path/'samples', max_history=3)
-    splits, _ = load_samples(tmp_path/'samples', 'hstu_retrieval')
+    prepare_recall(tmp_path/'samples', **event_paths(raw), max_history=3)
+    splits, _ = load_samples(tmp_path/'samples', 'hstu_retrieval', split_files=split_paths(tmp_path/'samples'))
     assert [r['timestamp'] for r in splits['train']] == [11, 11]
     assert splits['validation'][0]['timestamp'] == 50
     assert splits['test'][0]['timestamp'] == 80
-    encoded, _, _ = load_recall(tmp_path/'samples')
+    encoded, _, _ = load_recall(tmp_path/'samples', split_files=split_paths(tmp_path/'samples'))
     splits = {s: ds.examples for s, ds in encoded.items()}
     assert splits['train'][0]['timestamps'] == splits['train'][1]['timestamps']
     for rows in splits.values():
@@ -89,8 +90,8 @@ def test_recall_strict_click_boundary_and_same_second(tmp_path):
 
 def test_hstu_training_requires_only_prepared_files(tmp_path, monkeypatch):
     generate(tmp_path/'raw', n_users=4, n_items=12, days=60, candidates=3)
-    prepare_rank(tmp_path/'raw', tmp_path/'rank', max_history=8)
-    prepare_recall(tmp_path/'raw', tmp_path/'recall', max_history=8)
+    prepare_rank(tmp_path/'rank', **event_paths(tmp_path/'raw'), max_history=8)
+    prepare_recall(tmp_path/'recall', **event_paths(tmp_path/'raw'), max_history=8)
 
     def forbidden(*args, **kwargs):
         raise AssertionError('训练阶段不得读取原始日志或重新切分')
@@ -98,7 +99,8 @@ def test_hstu_training_requires_only_prepared_files(tmp_path, monkeypatch):
     monkeypatch.setattr(EventLog, 'load', forbidden)
     monkeypatch.setattr(EventLog, 'examples', forbidden)
     for trainer, name in [(train_rank, 'rank'), (train_recall, 'recall')]:
-        summary = trainer(tmp_path/name, tmp_path/(name+'-run'), epochs=1, d_model=8, num_layers=1)
+        summary = trainer(tmp_path/name, tmp_path/(name+'-run'), split_files=split_paths(tmp_path/name),
+                          epochs=1, d_model=8, num_layers=1)
         assert summary['best_epoch'] == 1
         state = torch.load(tmp_path/(name+'-run')/'best.pt', weights_only=True)
         assert state['model_config']['max_history'] == state['training_config']['max_history'] == 8
@@ -116,5 +118,5 @@ def test_rqvae_rejects_too_few_prepared_training_items(tmp_path):
     from rqvae.train import train
     prepare_items(tmp_path/'data', n_items=50)
     with pytest.raises(ValueError, match='64'):
-        train(tmp_path/'data', tmp_path/'run', epochs=1)
+        train(tmp_path/'data', tmp_path/'run', split_files=split_paths(tmp_path/'data'), epochs=1)
     assert not (tmp_path/'run').exists()

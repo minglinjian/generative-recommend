@@ -4,6 +4,7 @@ import json
 import pytest
 import torch
 
+from common.samples import split_paths
 from common.items.preprocessing import fit_standardizer
 from common.items.dataset import load_items
 from common.items.dataset import load_prepared_items
@@ -17,15 +18,17 @@ from common.runtime import resolve_device
 def trained(tmp_path_factory):
     path = tmp_path_factory.mktemp('rqvae')
     prepare(path / "data", n_items=320)
-    summary = train(path / "data", path / "run", epochs=3, batch_size=256, kmeans_iterations=3)
+    summary = train(path / "data", path / "run", split_files=split_paths(path / "data"),
+                    epochs=3, batch_size=256, kmeans_iterations=3)
     return path, summary
 
 
 def test_training_checkpoint_and_metrics(trained):
     path, summary = trained
     checkpoint = torch.load(path / 'run' / 'best.pt', weights_only=True)
-    expected_mean, expected_std = fit_standardizer(
-        load_items(path / 'data/items.txt')['embeddings'][load_prepared_items(path / 'data')[0]['train']['item_ids']])
+    parts, _ = load_prepared_items(path / 'data', split_files=split_paths(path / 'data'))
+    embeddings = load_items(path / 'data/items.txt')['embeddings']
+    expected_mean, expected_std = fit_standardizer(embeddings[parts['train']['item_ids']])
     torch.testing.assert_close(checkpoint['mean'], expected_mean)
     torch.testing.assert_close(checkpoint['std'], expected_std)
     history = [json.loads(line) for line in (path / 'run' / 'history.jsonl').read_text().splitlines()]
@@ -64,7 +67,8 @@ def test_encoding_roundtrip_batching_and_state(trained, tmp_path):
 @pytest.mark.parametrize('kwargs', [{'epochs': 0}, {'batch_size': 0}, {'learning_rate': float('nan')}, {'kmeans_iterations': 0}])
 def test_invalid_training_arguments(tmp_path, kwargs):
     with pytest.raises(ValueError):
-        train(tmp_path / "missing-data", tmp_path / "run", **kwargs)
+        train(tmp_path / "missing-data", tmp_path / "run", split_files=split_paths(tmp_path / "missing-data"),
+              **kwargs)
     assert not list(tmp_path.iterdir())
 
 
@@ -79,7 +83,7 @@ def test_unavailable_device_is_clear():
 def test_reject_overwriting_training_artifacts(trained):
     path, _ = trained
     with pytest.raises(ValueError):
-        train(path / "data", path / "run", epochs=1)
+        train(path / "data", path / "run", split_files=split_paths(path / "data"), epochs=1)
 
 
 def test_encoding_rejects_invalid_batch(trained):

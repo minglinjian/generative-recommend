@@ -2,7 +2,7 @@
 
 [模块介绍](README.md) · [算法原理](theory.md) · [数据字段与样本构造](../mtgr/data/schema.md)
 
-先完成[环境准备](../README.md#环境准备)，在项目根目录执行命令。没有本地模型或数据时，直接从[最小完整示例](#最小完整示例)开始。
+首次运行请先[安装依赖](../README.md#环境准备)，再从[最小完整示例](#最小完整示例)开始。已有产物可直接体验，重跑请按[目录约定](../README.md#本地产物)换用新路径。
 
 ## 快速体验
 
@@ -16,8 +16,6 @@ python3 -m din.export --checkpoint artifacts/din/baseline/best.pt \
 ## 最小完整示例
 
 先完成 [MTGR 指南第 1 步](../mtgr/guide.md#1-准备共享数据)，确保 `artifacts/mtgr/data/config.txt` 已生成。已有数据可直接复用。本实验只训练 DIN，不需要 MTGR 权重。
-
-示例沿用全量脚本的目录。重新实验时请使用新的输出目录，并同步修改后续命令的路径。
 
 ### 1. 训练独立基线
 

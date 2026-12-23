@@ -42,6 +42,7 @@ def minimum_norm_weights(
         if gap <= tolerance:
             break
         # 沿当前权重到顶点的线段精确最小化二次目标，步长限定在 [0,1]。
+        # 分母是沿搜索方向的曲率，把步长限制在 [0,1] 可保持新权重仍是凸组合。
         denominator = direction @ gram @ direction
         step = (-direction.dot(product) / denominator).clamp(0, 1)
         weights += step * direction

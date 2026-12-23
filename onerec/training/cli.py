@@ -5,7 +5,6 @@ from pathlib import Path
 
 from common.samples import Split
 from onerec import V1, V2
-from onerec.data.schema import FULL, MODES
 
 DEFAULT_SEED = 42
 ROOT = Path('artifacts/onerec')
@@ -79,11 +78,10 @@ def add_beam_width(parser: ArgumentParser) -> None:
 
 
 def add_model_dimensions(parser: ArgumentParser) -> None:
-    """注册特征模式和模型隐藏维度选项。
+    """注册用户身份向量和模型隐藏维度选项。
 
     :param parser: 要原地添加选项的命令行解析器。
     """
-    parser.add_argument('--feature-mode', choices=MODES, default=FULL, help='仅历史、历史加画像或完整三路特征')
     parser.add_argument('--user-id', action='store_true', help='额外学习训练用户身份向量')
     parser.add_argument('--d-model', type=int, default=32, help='模型隐藏维度')
 

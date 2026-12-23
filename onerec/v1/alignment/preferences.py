@@ -8,7 +8,7 @@ from onerec.data.dataset import batches, encode_lists
 from onerec.data.schema import CHOSEN, REJECTED, CandidateList, Preference, SessionExample
 from onerec.modules.generation import Generator
 from onerec.v1.model import OneRecV1
-from onerec.v1.reward.model import RewardModel
+from onerec.reward.model import RewardModel
 
 
 @torch.inference_mode()
@@ -40,7 +40,7 @@ def preferences(
                                     contexts=[r['context'] for r in group])
         candidates = [CandidateList(context=r['context'], history=r['history'], target=c['items'])
                       for r, choices in zip(group, lists) for c in choices]
-        scores = reward(*encode_lists(catalog, candidates, reward.config['max_history']))
+        scores = reward(*encode_lists(catalog, candidates))
         if not torch.isfinite(scores).all():
             raise RuntimeError('候选奖励非有限')
         for row, choices, values in zip(group, lists, scores.split([len(c) for c in lists])):

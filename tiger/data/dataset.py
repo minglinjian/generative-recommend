@@ -1,7 +1,6 @@
 """读取已经编码并右移的 SID 样本。"""
 from collections.abc import Sequence
-from pathlib import Path
-from typing import Optional, cast
+from typing import cast
 
 import torch
 from torch.nn.utils.rnn import pad_sequence
@@ -41,10 +40,10 @@ def collate_examples(rows: Sequence[SequenceTensors]) -> SequenceTensors:
 def load_data(
     directory: FilePath,
     *,
-    split_files: Optional[SplitFiles] = None,
-    catalog_file: Optional[FilePath] = None,
+    split_files: SplitFiles,
+    catalog_file: FilePath,
 ) -> tuple[dict[str, list[TargetExample]], Catalog, JsonRow]:
     """验证选模需要语义目录约束生成并还原商品 ID。"""
     rows, config = load_inputs(directory, split_files)
-    catalog = Catalog.load(catalog_file or Path(directory) / 'catalog.json')
+    catalog = Catalog.load(catalog_file)
     return cast(dict[str, list[TargetExample]], rows), catalog, config

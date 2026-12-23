@@ -4,7 +4,6 @@ import platform
 import random
 import time
 from pathlib import Path
-from typing import Optional
 
 import numpy as np
 import torch
@@ -26,6 +25,8 @@ from .model import RQVAE
 def train(
     data_dir: FilePath,
     output_dir: FilePath,
+    *,
+    split_files: SplitFiles,
     epochs: int = 100,
     seed: int = 42,
     device: str = 'cpu',
@@ -33,12 +34,12 @@ def train(
     learning_rate: float = 1e-3,
     kmeans_iterations: int = 20,
     threads: int = 1,
-    split_files: Optional[SplitFiles] = None,
 ) -> dict[str, object]:
     """使用已标准化的训练商品向量拟合码本，按验证重构误差选择并保存最优模型。
 
-    :param data_dir: 包含输入配置与固定切分文件的目录。
+    :param data_dir: 保存输入配置的目录。
     :param output_dir: 写入本次产物的目录，须不存在或为空。
+    :param split_files: 按切分名称指定的样本文件路径。
     :param epochs: 可选，完整遍历训练集的轮数。
     :param seed: 可选，控制随机初始化或抽样顺序的种子。
     :param device: 可选，执行张量计算的设备。
@@ -46,7 +47,6 @@ def train(
     :param learning_rate: 可选，优化器每步更新参数的学习率。
     :param kmeans_iterations: 可选，初始化各层码本时运行的聚类轮数。
     :param threads: 可选，CPU 计算使用的线程数。
-    :param split_files: 可选，只读取映射中列出的切分，仅使用训练和验证文件。
     :return: 最优轮次、各切分的重构与量化损失、模型配置及运行统计。
     """
     validate_training_options(epochs, batch_size, learning_rate, seed, threads)
@@ -62,7 +62,7 @@ def train(
     np.random.seed(seed)
     torch.manual_seed(seed)
     start = time.perf_counter()
-    parts, stats = load_prepared_items(data_dir, split_files=training_files(data_dir, split_files))
+    parts, stats = load_prepared_items(data_dir, split_files=training_files(split_files))
     training = parts[Split.TRAIN]['embeddings']
     model = RQVAE(input_dim=training.shape[1]).to(selected_device)
     codebook_size = model.config['codebook_size']

@@ -1,6 +1,7 @@
 """算法性质与三种任务组合的完整流程验证。"""
 import pytest
 import torch
+from common.samples import split_paths
 from multitask.data.prepare import prepare
 from multitask.data.dataset import load_data
 from multitask.train import train
@@ -80,8 +81,8 @@ def test_shared_and_head_gradient_semantics(method):
 def test_complete_pipeline(tmp_path, mode, method):
     data = tmp_path / 'data'
     prepare(data, mode=mode, n_samples=60)
-    datasets, manifest = load_data(data)
-    result = train(data, tmp_path / 'model', method=method, epochs=3, batch_size=16)
+    datasets, manifest = load_data(data, split_files=split_paths(data))
+    result = train(data, tmp_path / 'model', split_files=split_paths(data), method=method, epochs=3, batch_size=16)
     assert len(result['validation']['losses']) == 3
     assert torch.isfinite(torch.tensor(result['validation']['losses'])).all()
     predictions = export(tmp_path / 'model/best.pt', data / 'test.txt', tmp_path / 'predictions.txt')
@@ -95,12 +96,14 @@ def test_reproducibility_and_tampering(tmp_path):
     prepare(tmp_path / 'a', n_samples=30)
     prepare(tmp_path / 'b', n_samples=30)
     assert (tmp_path / 'a/train.txt').read_bytes() == (tmp_path / 'b/train.txt').read_bytes()
-    first = train(tmp_path / 'a', tmp_path / 'first', method='pcgrad', epochs=2)
-    second = train(tmp_path / 'a', tmp_path / 'second', method='pcgrad', epochs=2)
+    first = train(tmp_path / 'a', tmp_path / 'first', split_files=split_paths(tmp_path / 'a'),
+                  method='pcgrad', epochs=2)
+    second = train(tmp_path / 'a', tmp_path / 'second', split_files=split_paths(tmp_path / 'a'),
+                   method='pcgrad', epochs=2)
     assert first == second
     path = tmp_path / 'a/train.txt'
     path.write_text(path.read_text().replace('features', 'modified', 1))
     with pytest.raises(ValueError, match='指纹'):
-        check_samples(tmp_path / 'a')
+        check_samples(tmp_path / 'a', split_files=split_paths(tmp_path / 'a'))
     with pytest.raises(KeyError, match='features'):
-        load_data(tmp_path / 'a')
+        load_data(tmp_path / 'a', split_files=split_paths(tmp_path / 'a'))

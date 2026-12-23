@@ -23,4 +23,5 @@ class MultiTaskModel(nn.Module):
         :param features: 每行一个样本的浮点特征 [B,输入维度]。
         """
         representation = self.shared(features)
+        # 各任务头读取同一份表示，按任务顺序拼接，使输出列与标签列一一对应。
         return torch.cat([head(representation) for head in self.heads], dim=1)

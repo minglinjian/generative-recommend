@@ -75,13 +75,13 @@ def load_data(
     directory: FilePath,
     max_tokens: int = 512,
     *,
-    split_files: Optional[SplitFiles] = None,
+    split_files: SplitFiles,
 ) -> tuple[dict[str, WindowDataset], ItemIndex, JsonRow]:
     """按准备好的用户窗口组织各切分的请求和历史。
 
     :param directory: 保存输入配置及关联文件的目录。
     :param max_tokens: 可选，单个用户窗口允许的 Token 总数上限，超限时报错。
-    :param split_files: 可选，只读取映射中列出的切分，省略整个映射时读取目录中的全部切分。
+    :param split_files: 按切分名称指定的样本文件路径。
     :return: 窗口数据集映射、商品索引和模型输入配置。
     """
     examples, index, config = load_examples(directory, split_files)

@@ -4,9 +4,20 @@
 
 编码器整合用户画像和观看历史，解码器按顺序预测视频的 SID。先训练 MoE 生成模型，再用奖励模型给候选列表排序。每轮 IPA 都重新采样偏好对，联合优化下一码位预测和 DPO。
 
-## 阅读源码
+## 代码组织
 
-[监督训练](train.py) → [奖励模型](reward/model.py) → [偏好对构建](alignment/preferences.py) → [IPA 对齐](alignment/train.py)
+```text
+onerec/v1/
+├── model.py             # 组装编码器与解码器
+├── train.py             # 配置并启动监督训练
+├── reward/              # 奖励实验入口
+└── alignment/           # 策略对齐流程
+    ├── preferences.py   # 构造偏好对
+    ├── epoch.py         # 按偏好对更新模型
+    └── train.py         # 启动 IPA 对齐
+```
+
+[监督训练](train.py) → [奖励模型](../reward/model.py) → [偏好对构建](alignment/preferences.py) → [IPA 对齐](alignment/train.py)
 
 ## 查看结果
 

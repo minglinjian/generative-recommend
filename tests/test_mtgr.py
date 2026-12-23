@@ -8,8 +8,9 @@ import sys
 import pytest
 import torch
 
+from hstu.data.cli import event_paths
 from common.sample_checks import check_samples
-from common.samples import Split
+from common.samples import Split, split_paths
 from common.json_io import read_lines, write_lines
 from hstu.data.events import ACTIONS
 from hstu.data.checks import validate_supervision
@@ -47,7 +48,7 @@ def prepared(tmp_path):
     for name, rows in [('items', items), ('requests', requests), ('feedback', feedback), ('meta', [meta])]:
         write_lines(source / f'{name}.txt', rows)
     directory = tmp_path / 'data'
-    prepare(source, directory, window_seconds=100, max_history=4)
+    prepare(directory, **event_paths(source), window_seconds=100, max_history=4)
     return directory
 
 
@@ -56,7 +57,7 @@ def first_request(prepared, split):
     from hstu.data.events import EventLog
     from mtgr.data.prepare import target_features
     source = prepared.parent / 'source'
-    log = EventLog.load(source)
+    log = EventLog.load(**event_paths(source))
     row = log.references(split)[0]
     history = log.histories[row['user_id']][:row['history_end']]
     prices = {r['item_id']: r['price'] for r in read_lines(source / 'items.txt')}
@@ -81,7 +82,7 @@ def test_reject_hidden_feedback_before_training(prepared):
 
 
 def model_batch(prepared):
-    datasets, index, _ = load_data(prepared)
+    datasets, index, _ = load_data(prepared, split_files=split_paths(prepared))
     model = MTGRRanker(len(index.item_ids), fit_features(datasets['train']), max_history=4,
                        d_model=8, nhead=2, num_layers=3, dropout=0)
     return model.eval(), collate_windows([datasets['train'][0], datasets['train'][1]])
@@ -168,7 +169,7 @@ def test_padding_and_batch_independence(prepared):
 
 
 def test_time_features_grouping_and_mature_labels(prepared):
-    datasets, _, manifest = load_data(prepared)
+    datasets, _, manifest = load_data(prepared, split_files=split_paths(prepared))
     first = datasets['train'].windows[0]['tokens']
     targets = [t for t in first if t['groups'] == TokenGroup.TARGET]
     assert len({t['request_ids'] for t in targets}) == 2
@@ -183,17 +184,17 @@ def test_time_features_grouping_and_mature_labels(prepared):
     tail = datasets['test'][-1]
     assert not tail['mask'][tail['groups'] == TokenGroup.TARGET, 2].any()
     assert manifest['max_history'] == 4
-    prepare(prepared.parent / 'source', prepared.parent / 'short', window_seconds=100, max_history=1)
-    short, _, _ = load_data(prepared.parent / 'short')
+    prepare(prepared.parent / 'short', **event_paths(prepared.parent / 'source'), window_seconds=100, max_history=1)
+    short, _, _ = load_data(prepared.parent / 'short', split_files=split_paths(prepared.parent / 'short'))
     assert short['train'][1]['groups'].eq(2).sum() == 1
     assert datasets['train'][1]['groups'].eq(2).sum() == 4
-    limited, _, _ = load_data(prepared, max_tokens=4)
+    limited, _, _ = load_data(prepared, split_files=split_paths(prepared), max_tokens=4)
     with pytest.raises(ValueError, match='max_tokens'):
         limited['train'][0]
 
 
 def test_training_only_features_and_unknown_category(prepared):
-    datasets, index, _ = load_data(prepared)
+    datasets, index, _ = load_data(prepared, split_files=split_paths(prepared))
     state = fit_features(datasets['train'])
     untouched = copy.deepcopy(state)
     datasets['validation'].windows[0]['tokens'][-1]['numerics'][0] = 1e6
@@ -220,10 +221,10 @@ def test_training_reload_evaluation_export_cli(prepared, tmp_path, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr('mtgr.data.windows.WindowBuilder.build', forbidden)
-        result = train(prepared, output, epochs=2, batch_size=2,
+        result = train(prepared, output, split_files=split_paths(prepared), epochs=2, batch_size=2,
                        d_model=8, nhead=2, num_layers=2, dropout=0)
     model, state = load_ranker(output / 'best.pt')
-    datasets, _, _ = load_data(prepared)
+    datasets, _, _ = load_data(prepared, split_files=split_paths(prepared))
     testing = evaluate_model(model, datasets['test'], state['baseline'], batch_size=1)
     assert 'test' not in result
     assert testing['model']['request_count'] == 4
@@ -244,7 +245,7 @@ def test_training_reload_evaluation_export_cli(prepared, tmp_path, monkeypatch):
                                  '--test-file', str(prepared / 'test.txt')], capture_output=True, text=True, check=True)
     assert json.loads(evaluation.stdout)['loss'] == pytest.approx(testing['loss'], abs=1e-6)
     with pytest.raises(ValueError, match='非空'):
-        train(prepared, output, epochs=1, d_model=8, nhead=2)
+        train(prepared, output, split_files=split_paths(prepared), epochs=1, d_model=8, nhead=2)
     oversized = copy.deepcopy(request)
     oversized['features'][0][0] = 1e40
     with pytest.raises(ValueError, match='float32'):
@@ -263,8 +264,8 @@ def test_training_reload_evaluation_export_cli(prepared, tmp_path, monkeypatch):
 def test_synthetic_pipeline_and_fingerprint(tmp_path):
     source, data = tmp_path / 'raw', tmp_path / 'prepared'
     generate(source, n_users=2, n_items=8, days=40)
-    prepare(source, data)
-    datasets, _, _ = load_data(data)
+    prepare(data, **event_paths(source))
+    datasets, _, _ = load_data(data, split_files=split_paths(data))
     assert any(len({t['request_ids'] for t in w['tokens'] if t['groups'] == TokenGroup.TARGET}) > 1
                for w in datasets['train'].windows)
     assert fit_features(datasets['train'])['categories']
@@ -272,7 +273,7 @@ def test_synthetic_pipeline_and_fingerprint(tmp_path):
     rows[0]['tokens'][-1]['numerics'][0] += .1
     (data / 'train.txt').write_text('\n'.join(json.dumps(row) for row in rows) + '\n')
     with pytest.raises(ValueError, match='指纹'):
-        check_samples(data)
+        check_samples(data, split_files=split_paths(data))
 
 
 def test_aggregated_and_single_request_scores_match(prepared):
@@ -288,7 +289,7 @@ def test_aggregated_and_single_request_scores_match(prepared):
     keep[target] = True
     reduced = model(**{key: value[:, keep] for key, value in inputs.items()})
     torch.testing.assert_close(reduced[0, -1], original[0, target], atol=1e-6, rtol=1e-5)
-    datasets, _, manifest = load_data(prepared)
+    datasets, _, manifest = load_data(prepared, split_files=split_paths(prepared))
     request = first_request(prepared, Split.TRAIN)
     state = dict(input_config=manifest, model_config=model.config)
     single = collate_windows([request_dataset(request, state)[0]])

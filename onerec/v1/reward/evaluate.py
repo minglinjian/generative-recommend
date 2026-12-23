@@ -8,7 +8,7 @@ import torch
 
 from onerec.data.dataset import batches, load_sessions
 from onerec.features.batching import reward_batch
-from onerec.v1.reward.model import RewardModel
+from onerec.reward.model import RewardModel
 from semantic_ids.catalog import Catalog
 
 from onerec.training.cli import (

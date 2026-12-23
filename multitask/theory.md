@@ -31,14 +31,9 @@ GradNorm 使用直接正权重更新，不采用 LibMTL 的 softmax 参数化。
 
 训练使用无动量、无衰减 SGD，不裁剪梯度，便于对应实际方向；UWL/GradNorm 的策略参数由独立 Adam 更新，学习率沿用训练参数。各方法天然有不同的梯度总尺度（例如 MGDA 权重和为 1，等权为 3），相同学习率不代表相同更新幅度，不应据此宣称效果优劣。噪声、标签尺度、任务容量都会影响学习权重，UWL 权重不是纯粹的噪声估计。
 
-## 阅读顺序与职责
+## 策略接口
 
-- `data/prepare.py`、`data/dataset.py`：模拟、固定切分、校验与加载。
-- `model.py`、`losses.py`：共享 MLP、独立 head；逐任务 BCE/MSE。
-- `methods/`：每种策略一个文件，公共文件只提供梯度提取、赋值和等权协议。
-- [训练调度](train.py) 负责公平初始化、验证选模和最终测试。
-- [单轮训练](epoch.py) 负责策略调用、梯度诊断与参数更新。
-- `evaluate.py`、`export.py`：逐任务指标和预测输出。
+[训练调度](train.py)统一初始化和选模，[单轮训练](epoch.py)调用[各策略](README.md#代码组织)并记录梯度诊断。
 
 策略的 `backward(losses, shared_parameters, shared_gradients)` 写入模型梯度，返回本批实际使用的权重；PCGrad 返回 `None`，因为投影不能简单解释为非负任务加权。`end_epoch` 接收按样本数累计的训练损失。策略不依赖数据集与具体模型。当前接口面向 CPU、完整监督、每个任务均依赖全部共享参数的模型，尚未适配缺失标签、分布式或 AMP。
 

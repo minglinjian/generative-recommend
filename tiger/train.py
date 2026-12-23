@@ -4,7 +4,6 @@ import math
 import platform
 import time
 from pathlib import Path
-from typing import Optional
 
 import torch
 
@@ -26,6 +25,8 @@ def train(
     data_dir: FilePath,
     output_dir: FilePath,
     *,
+    split_files: SplitFiles,
+    catalog_file: FilePath,
     epochs: int = 10,
     seed: int = 42,
     device: str = 'cpu',
@@ -39,13 +40,13 @@ def train(
     dim_feedforward: int = 512,
     dropout: float = 0.1,
     threads: int = 1,
-    split_files: Optional[SplitFiles] = None,
-    catalog_file: Optional[FilePath] = None,
 ) -> dict[str, object]:
     """在固定时间切分上训练下一商品生成模型，按验证 NDCG@10 保存最优权重。
 
-    :param data_dir: 包含输入配置与固定切分文件的目录。
+    :param data_dir: 保存输入配置的目录。
     :param output_dir: 写入本次产物的目录，须不存在或为空。
+    :param split_files: 按切分名称指定的样本文件路径。
+    :param catalog_file: 与样本匹配的商品语义目录文件。
     :param epochs: 可选，完整遍历训练集的轮数。
     :param seed: 可选，控制随机初始化或抽样顺序的种子。
     :param device: 可选，执行张量计算的设备。
@@ -59,8 +60,6 @@ def train(
     :param dim_feedforward: 可选，Transformer 前馈网络的中间层宽度。
     :param dropout: 可选，训练时随机丢弃激活值的概率。
     :param threads: 可选，CPU 计算使用的线程数。
-    :param split_files: 可选，只读取映射中列出的切分，仅使用训练和验证文件。
-    :param catalog_file: 可选，与样本匹配的商品语义目录文件。
     :return: 最优轮次、验证指标、模型配置和运行统计。
     """
     output_dir = Path(output_dir)
@@ -77,7 +76,7 @@ def train(
     # 尽早占用目录，防止两个任务同时完成昂贵准备后混写产物。
     with reserve_output_dir(output_dir):
         splits, catalog, inputs = load_data(
-            data_dir, split_files=training_files(data_dir, split_files), catalog_file=catalog_file)
+            data_dir, split_files=training_files(split_files), catalog_file=catalog_file)
         training, validation = splits[Split.TRAIN], splits[Split.VALIDATION]
         max_history = inputs['max_history']
         dataset = SequenceDataset(training)

@@ -1,7 +1,6 @@
 """统一训练流程与诊断，算法细节由策略模块负责。"""
 import math
 from pathlib import Path
-from typing import Optional
 
 import torch
 
@@ -22,35 +21,36 @@ from .model import MultiTaskModel
 def train(
     data_dir: FilePath,
     output_dir: FilePath,
+    *,
+    split_files: SplitFiles,
     method: str = 'equal',
     epochs: int = 10,
     batch_size: int = 64,
     hidden_dim: int = 16,
     learning_rate: float = .01,
     seed: int = 42,
-    split_files: Optional[SplitFiles] = None,
 ) -> dict[str, object]:
     """读取固定切分，逐批应用策略，按验证损失保存最佳权重。
 
     模型优化器由本函数推进；UWL/GradNorm 的内部优化器只更新策略参数。
     输出 best.pt、逐轮 history.jsonl 和 summary.json，并返回汇总报告。
 
-    :param data_dir: 包含输入配置与固定切分文件的目录。
+    :param data_dir: 保存输入配置的目录。
     :param output_dir: 写入本次产物的目录，须不存在或为空。
+    :param split_files: 按切分名称指定的样本文件路径。
     :param method: 可选，训练时采用的多任务优化策略名。
     :param epochs: 可选，完整遍历训练集的轮数。
     :param batch_size: 可选，单批最多处理的样本数，须为正整数。
     :param hidden_dim: 可选，隐藏层宽度。
     :param learning_rate: 可选，优化器每步更新参数的学习率。
     :param seed: 可选，控制随机初始化或抽样顺序的种子。
-    :param split_files: 可选，只读取映射中列出的切分，仅使用训练和验证文件。
     :return: 本次实验的最优轮次、验证结果及运行配置。
     """
     validate_training_options(epochs, batch_size, learning_rate, seed, threads=1)
     integer(hidden_dim, '隐藏维度', 1)
     torch.set_num_threads(1)
     torch.manual_seed(seed)
-    datasets, inputs = load_data(data_dir, split_files=training_files(data_dir, split_files))
+    datasets, inputs = load_data(data_dir, split_files=training_files(split_files))
     types = inputs['task_types']
     model_config = dict(input_dim=datasets[Split.TRAIN].tensors[0].shape[1], task_count=len(types), hidden_dim=hidden_dim)
     model = MultiTaskModel(**model_config)

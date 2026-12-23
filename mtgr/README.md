@@ -8,8 +8,25 @@
 
 ## 从哪里开始
 
-| 我想做什么 | 阅读入口 |
-|---|---|
-| 给三个候选打分 | [快速体验](guide.md#快速体验) |
-| 从数据准备开始跑一遍 | [完整实验](guide.md#最小完整示例) |
-| 看懂用户窗口和时间掩码 | [算法原理与源码](theory.md) |
+[完整实验](guide.md#最小完整示例) · [快速体验](guide.md#快速体验) · [算法原理与源码](theory.md)
+
+## 代码组织
+
+```text
+mtgr/
+├── data/              # 用户窗口与曝光样本
+│   ├── synthetic.py   # 模拟曝光和扩展特征
+│   ├── windows.py     # 构造用户窗口
+│   ├── prepare.py     # 按曝光时点准备特征
+│   └── dataset.py     # 加载用户窗口样本
+├── schema.py          # 与 DIN 共享的特征协议
+├── features.py        # 拟合并应用连续特征变换
+├── tokenizer.py       # 编码用户、行为和候选特征
+├── masking.py         # 构造动态混合注意力掩码
+├── backbone.py        # 分组归一化与注意力计算
+├── model.py           # 组装三目标精排模型
+├── train.py           # 启动精排训练
+├── epoch.py           # 按用户窗口更新模型
+├── evaluate.py        # 评估已成熟的曝光标签
+└── export.py          # 加载权重并为单次请求打分
+```

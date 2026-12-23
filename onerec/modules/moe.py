@@ -27,12 +27,14 @@ class SparseMoE(nn.Module):
 
         :param x: 解码器隐藏状态 [批量,目标长度,隐藏维度]。
         """
+        # 路由按单个位置选择专家，先把批次和序列轴合成一个待分配的向量列表。
         flat = x.flatten(0, 1)
         probabilities = self.router(flat).softmax(-1)
         # 使用完整 softmax 的门值，Top-1 时主损失也能向路由器传递梯度。
         gates, indices = self.select(probabilities)
         output = torch.zeros_like(flat)
         for index, expert in enumerate(self.experts):
+            # rows 指向原始位置，slots 指向该位置选中的第几个专家。同一位置的多个输出要累加。
             rows, slots = torch.where(indices == index)
             if rows.numel():
                 values = expert(flat[rows]) * gates[rows, slots, None]
@@ -45,3 +47,23 @@ class SparseMoE(nn.Module):
 
     def select(self, probabilities: Tensor) -> tuple[Tensor, Tensor]:
         return probabilities.topk(self.top_k, dim=-1)
+
+
+class BalancedMoE(SparseMoE):
+    """按偏置选择专家，按原始概率计算输出。"""
+
+    bias: Tensor
+
+    def __init__(self, width: int, hidden: int, experts: int, top_k: int, dropout: float) -> None:
+        super().__init__(width, hidden, experts, top_k, dropout)
+        self.register_buffer('bias', torch.zeros(experts))
+
+    def select(self, probabilities: Tensor) -> tuple[Tensor, Tensor]:
+        # 偏置只改变专家入选顺序，输出权重仍来自原始路由概率。
+        indices = (probabilities + self.bias).topk(self.top_k, dim=-1).indices
+        return probabilities.gather(1, indices), indices
+
+    @torch.no_grad()
+    def update_bias(self, step: float) -> None:
+        """降低过载专家的入选概率，提高低负载专家的入选概率。"""
+        self.bias.add_((self.usage.mean() - self.usage).sign(), alpha=step)

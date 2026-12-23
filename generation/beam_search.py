@@ -55,6 +55,7 @@ def expand_beams(
     if not torch.isfinite(logits).all():
         raise RuntimeError('生成 logits 出现非有限数')
     # 先在完整词表上计算概率，再过滤目录外的分支，保持不同前缀的分数可比。
+    # 先在词表维度归一化，再用对数概率累加路径分数，避免连续相乘使数值过小。
     logprobs = logits.log_softmax(-1).cpu()
     expanded: list[list[Beam]] = [[] for _ in beams]
     for row, (owner, prefix, score) in enumerate(zip(owners, prefixes, scores)):

@@ -19,7 +19,7 @@ from tiger.data.schema import TargetExample
 from .dataset import build_sample, decoder_batch, encode_lists
 from .schema import (
     REQUESTS_FILE, REWARD_FILE, TIGER_FILE, SIMULATOR_FILE, TASK,
-    FeatureBatch, FeatureConfig, LONG_LIMIT, RewardWeights, SHORT_LIMIT, Session, USERS_FILE, validate_profile,
+    FeatureConfig, LONG_LIMIT, RewardWeights, SHORT_LIMIT, Session, USERS_FILE, validate_profile,
 )
 from .sessions import WEIGHTS, SessionRules
 from .synthetic import simulate, simulate_profiles
@@ -142,9 +142,8 @@ def prepare(
             user = target['user_id']
             row = build_sample(by_user[user], target['timestamp'], sequences[user],
                                windows, max_history=max_history, row=target)
-            source_batch, codes = encode_lists(item_catalog, [row], max_history)
-            assert isinstance(source_batch, FeatureBatch)
-            encoded = dict(user_id=user, history_tokens=source_batch.history[0].tolist(),
+            source_batch, codes = encode_lists(item_catalog, [row])
+            encoded = dict(user_id=user,
                             profile=source_batch.profile[0].tolist(), short=source_batch.short[0].tolist(),
                             long=source_batch.long[0].tolist())
             # 奖励模型及偏好采样使用全部曝光，监督训练只使用高奖励会话。

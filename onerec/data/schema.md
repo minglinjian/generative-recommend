@@ -14,15 +14,17 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 
 ## train.txt、validation.txt、test.txt
 
-`train.txt` 每行是一条达到 `--min-reward` 的监督样本。`user_id` 标识用户，`history_tokens` 保存历史商品的 SID 序列，`profile` 是按字段顺序排列的画像，`short` 和 `long` 每行拼接商品码和行为特征。`inputs` 在每件商品前插入起始标记，`labels` 在商品间插入忽略位。两者长度相同。
+`train.txt` 每行是一条达到 `--min-reward` 的监督样本。`user_id` 标识用户，`profile` 是按字段顺序排列的画像，`short` 和 `long` 每行拼接商品码和行为特征。`inputs` 在每件商品前插入起始标记，`labels` 在商品间插入忽略位。两者长度相同。
 
 `config.txt` 提供词表大小、SID 长度、列表长度、历史窗口和目录指纹。训练只需将输入和标签转为张量并补齐变长序列。`validation.txt` 和 `test.txt` 保留全部有效请求，额外包含真实曝光、反馈和未展平的商品码 `codes`，用于选模和独立评估。
 
+[切分时](sessions.py)，只有请求前已有历史、反馈不晚于训练截止时刻成熟的曝光才能成为有效训练会话。奖励训练和偏好采样保留低奖励会话，监督训练与单商品对照只使用达到 `--min-reward` 的会话。
+
 | 其他训练文件 | 内容和用途 |
 |---|---|
-| `reward_train.txt` | 全部训练曝光的编码特征、`codes` 和 `reward`，用于奖励预测 |
-| `requests_train.txt` | 全部训练请求的历史、上下文和曝光信息，供 V1 按当前策略生成偏好对 |
-| `tiger_train.txt` | 每件目标商品一行，用于单商品对照 |
+| `reward_train.txt` | 有效训练会话的编码特征、`codes` 和 `reward`，用于奖励预测 |
+| `requests_train.txt` | 有效训练请求的历史、上下文和曝光信息，供 V1 按当前策略生成偏好对 |
+| `tiger_train.txt` | 每个达标会话按目标商品展开，每件一行，用于单商品对照 |
 
 以下字段见 `requests_train.txt` 和两个留出切分。
 
@@ -36,7 +38,7 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 | `context` | 对象 | 用户 ID、请求时间、画像分桶、短期曝光、长期行为与跳过阈值 |
 | `target` | 整数数组 | 实际展示的视频 ID，保留展示顺序，长度固定、组内不重复，包含被跳过的视频 |
 | `relevance` | 浮点数数组 | 每项在 0 到 1 之间，位置与 `target` 一一对应。正分项用于计算召回率等指标，分值用于计算 NDCG |
-| `reward` | 浮点数 | 所有逐项分数的算术平均值。生成模型的监督训练和对齐阶段的 NTP 默认筛选奖励至少为 0.4 的样本。奖励模型用全部训练样本预测这个值，偏好对齐从全部训练请求生成候选 |
+| `reward` | 浮点数 | 所有逐项分数的算术平均值。生成模型的监督训练和对齐阶段的 NTP 默认筛选奖励至少为 0.4 的样本。奖励模型用全部训练样本预测这个值，偏好对齐从有效训练请求生成候选 |
 
 ## 用户画像与模拟状态
 
@@ -72,7 +74,7 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 | `PROFILE_GROUPS`、`PROFILE_FIELDS` | 画像按（年龄+性别）、（城市+设备）、（注册+活跃）三组投影；字段顺序即模型输入顺序 |
 | `PROFILE_SIZES`、`BEHAVIOR_SIZES` | 各画像字段和行为特征的取值上限：分桶字段为边界数加 1，静态类别为类别数，布尔字段为 2；0 保留给未知或补齐 |
 | `FeatureConfig` | 长短期窗口上限与跳过阈值，准备样本与模型位置表共用同一配置 |
-| `FeatureBatch`、`Source` | 模型输入协议：历史、用户、画像、短期与长期五路张量；`Source` 为完整特征批次或仅商品历史矩阵 |
+| `FeatureBatch` | 模型接收用户 ID、画像、短期曝光和长期行为。 |
 
 [validate_profile](schema.py) 在准备时校验画像类别范围与注册时间；[behavior_fields](schema.py) 把一次成熟反馈转为各行为特征的分桶索引，取值从 1 开始。短长期窗口的分桶规则见上文"用户画像与模拟状态"。
 

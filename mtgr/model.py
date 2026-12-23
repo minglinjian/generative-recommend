@@ -113,4 +113,5 @@ class MTGRRanker(nn.Module):
         :param numerics: 按 NumericFeatures 顺序排列的浮点特征 [B,L,F]。
         """
         x = self.representations(groups, timestamps, item_ids, actions, slots, categories, numerics)
+        # 预测头含偏置，零向量也可能产生非零分数，因此输出端再清除非目标位置。
         return self.head(x) * groups.eq(TokenGroup.TARGET).unsqueeze(-1)

@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from common.samples import split_paths
 from rqvae.train import train as train_rqvae
 from rqvae.data.prepare import prepare as prepare_items
 from rqvae.export import export
@@ -16,18 +17,22 @@ from tiger.evaluate import evaluate_model
 def test_training_reload_and_independent_evaluation(tmp_path):
     rq_dir, run_dir = tmp_path / 'rq', tmp_path / 'rec'
     prepare_items(tmp_path / 'items', n_items=80)
-    train_rqvae(tmp_path / 'items', rq_dir, epochs=2, kmeans_iterations=2)
+    train_rqvae(tmp_path / 'items', rq_dir, split_files=split_paths(tmp_path / 'items'),
+                epochs=2, kmeans_iterations=2)
     export(rq_dir / 'best.pt', tmp_path / 'items/items.txt', tmp_path / 'codes')
     prepare(tmp_path / 'samples', tmp_path / 'codes/catalog.json', items=tmp_path / 'items/items.txt',
             n_users=8, min_length=5, max_length=7, max_history=2)
-    result = train(tmp_path / 'samples', run_dir, epochs=2,
+    samples = tmp_path / 'samples'
+    catalog_file = (samples / 'catalog.json').rename(tmp_path / 'mapping.json')
+    files = split_paths(samples)
+    result = train(samples, run_dir, split_files=files, catalog_file=catalog_file, epochs=2,
                    batch_size=8, eval_batch_size=4, beam_width=10,
                    d_model=16, nhead=2, num_layers=1, dim_feedforward=32, dropout=0.)
     assert result['best_epoch'] in (1, 2)
     assert result['validation']['valid_item_rate'] == 1
     assert result['validation']['mean_returned'] == 10
     generator, state = load_recommender(run_dir / 'best.pt', run_dir / 'catalog.json')
-    testing = load_data(tmp_path / 'samples')[0]['test']
+    testing = load_data(samples, split_files=files, catalog_file=catalog_file)[0]['test']
     independent = evaluate_model(generator, testing, batch_size=3, beam_width=10)
     assert independent['valid_item_rate'] == 1
     # 非默认训练搜索宽度应由独立评估命令自动沿用。
@@ -54,7 +59,7 @@ def test_training_reload_and_independent_evaluation(tmp_path):
     with pytest.raises(ValueError, match='目录'):
         load_recommender(run_dir / 'best.pt', tmp_path / 'wrong.json')
     with pytest.raises(ValueError, match='非空'):
-        train(tmp_path / 'samples', run_dir)
+        train(samples, run_dir, split_files=files, catalog_file=catalog_file)
 
 
 def test_prepared_imported_sequences_train_with_small_catalog(tmp_path):
@@ -63,7 +68,9 @@ def test_prepared_imported_sequences_train_with_small_catalog(tmp_path):
     catalog.save(tmp_path / 'catalog.json')
     save_sequences(tmp_path / 'sequences.json', {1: [10, 20, 30, 10, 20], 2: [20, 10, 30, 20, 10]})
     prepare(tmp_path / 'samples', tmp_path / 'catalog.json', sequences_path=tmp_path / 'sequences.json')
-    result = train(tmp_path / 'samples', tmp_path / 'run', epochs=1, d_model=8,
+    samples = tmp_path / 'samples'
+    result = train(samples, tmp_path / 'run', split_files=split_paths(samples),
+                   catalog_file=samples / 'catalog.json', epochs=1, d_model=8,
                    nhead=2, num_layers=1, dim_feedforward=16, beam_width=10)
     assert result['validation']['mean_returned'] == 3
 

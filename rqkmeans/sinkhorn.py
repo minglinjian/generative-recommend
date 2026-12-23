@@ -45,6 +45,7 @@ def sinkhorn(
         raise ValueError('距离与温度比例超出数值范围')
     n, k = scores.shape
     bias = torch.zeros(k, dtype=scores.dtype, device=scores.device)
+    # 每行分配总量为 1，均衡时每列应分到 n/k。对数域中把乘法缩放写成加偏置。
     target = math.log(n / k)
     for iteration in range(1, max_iterations + 1):
         # 先按行归一化，再修正列总量。列修正会改变行和，检查误差前需再次归一化。

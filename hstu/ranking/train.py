@@ -5,7 +5,6 @@ import platform
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Optional
 
 import torch
 
@@ -27,6 +26,8 @@ from .model import HSTURanker
 def train(
     data_dir: FilePath,
     output_dir: FilePath,
+    *,
+    split_files: SplitFiles,
     epochs: int = 5,
     batch_size: int = 64,
     learning_rate: float = .001,
@@ -37,18 +38,18 @@ def train(
     weights: Sequence[float] = (1,) * len(ACTIONS),
     seed: int = 42,
     threads: int = 1,
-    split_files: Optional[SplitFiles] = None,
 ) -> dict[str, object]:
     """运行完整 CPU 实验，返回与 summary.json 一致的汇总字典。
 
-    data_dir 提供训练、验证候选样本与 config.txt；output_dir 必须为空，保存 best.pt、history.jsonl 和 summary.json。
+    data_dir 提供 config.txt；output_dir 必须为空，保存 best.pt、history.jsonl 和 summary.json。
     d_model/nhead/num_layers/dropout 控制模型；epochs/batch_size/learning_rate 控制训练。
     weights 是三目标的排序收益权重，用于验证选模和报告，不改变 BCE 的目标权重。
     流程为固定样本加载 → 候选张量 → 训练集基线 → 逐轮训练/验证。
     验证综合 NDCG@10 严格提升才保存，测试不参与选模；seed/threads 设置 PyTorch 全局随机种子及线程数。
 
-    :param data_dir: 包含输入配置与固定切分文件的目录。
+    :param data_dir: 保存输入配置的目录。
     :param output_dir: 写入本次产物的目录，须不存在或为空。
+    :param split_files: 按切分名称指定的样本文件路径。
     :param epochs: 可选，完整遍历训练集的轮数。
     :param batch_size: 可选，单批最多处理的样本数，须为正整数。
     :param learning_rate: 可选，优化器每步更新参数的学习率。
@@ -59,7 +60,6 @@ def train(
     :param weights: 可选，按 ACTIONS 排列的任务权重，须非负且总和为正。
     :param seed: 可选，控制随机初始化或抽样顺序的种子。
     :param threads: 可选，CPU 计算使用的线程数。
-    :param split_files: 可选，只读取映射中列出的切分，仅使用训练和验证文件。
     :return: 本次实验的最优轮次、验证结果及运行配置。
     """
     validate_training_options(epochs, batch_size, learning_rate, seed, threads)
@@ -72,7 +72,7 @@ def train(
     output_dir = Path(output_dir)
     with reserve_output_dir(output_dir):
         datasets, index, inputs = load_data(
-            data_dir, split_files=training_files(data_dir, split_files))
+            data_dir, split_files=training_files(split_files))
         training = datasets[Split.TRAIN]
         max_history = inputs['max_history']
         model = HSTURanker(len(index.item_ids), max_history, d_model, nhead, num_layers, dropout)

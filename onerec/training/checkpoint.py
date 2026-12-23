@@ -10,11 +10,11 @@ from semantic_ids.catalog import Catalog
 
 from onerec.modules.base import OneRecBase
 from onerec.v1.model import OneRecV1
-from onerec.v1.reward.model import RewardModel
+from onerec.reward.model import RewardModel
 from onerec.v2.model import OneRecV2
 
 
-VERSION = 2
+VERSION = 3
 POLICY: Final = 'onerec'
 REWARD: Final = 'session_reward'
 

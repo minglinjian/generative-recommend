@@ -20,6 +20,7 @@ class Vocabulary:
             raise ValueError('各 SID 位置容量必须为正整数')
         self.sizes: tuple[int, ...] = tuple(sizes)
         self.offsets: list[int] = []
+        # 各层占用互不重叠的词表区间，同一个局部编号在不同层会映射到不同的 Token。
         offset = self.sid_offset
         for size in sizes:
             self.offsets.append(offset)

@@ -64,13 +64,16 @@ class HSTUBlock(nn.Module):
         position = self.position_bias[distance + self.max_length - 1]
         # query 的时间已知；绝不借用 next-item 的未来发生时间。
         delta = (timestamps[:, :, None] - timestamps[:, None, :]).clamp_min(0)
+        # 对数分桶让近期的小时间差更容易区分，超出表长的时间差共用最后一档。
         buckets = torch.log2(delta.to(torch.float64) + 1).long().clamp_max(len(self.time_bias) - 1)
         bias = position.unsqueeze(0) + self.time_bias[buckets]
         # HSTU 的权重不归一化为概率；固定分母避免同一样本因批次长度不同而变分。
         weights = F.silu(scores + bias.unsqueeze(1)) / self.max_length
         # 同时遮住未来、无效 query 和无效 key；候选 token 只能读取历史及自身。
+        # 行对应查询，列对应历史。两端都有效且键不晚于查询时才允许聚合。
         allowed = (distance >= 0).unsqueeze(0) & valid[:, :, None] & valid[:, None, :]
         weights = weights * allowed.unsqueeze(1)
+        # 每头先沿历史轴加权求和，再拼回 [批次,序列长度,隐藏维度]，由 u 按通道调节更新量。
         aggregated = (weights @ heads(v)).transpose(1, 2).reshape(batch, length, self.d_model)
         gated = u * F.layer_norm(aggregated, (self.d_model,), eps=1e-6)
         output = x + self.output(F.dropout(gated, self.dropout, self.training))

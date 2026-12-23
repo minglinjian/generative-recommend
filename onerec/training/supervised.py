@@ -15,12 +15,11 @@ from common.validation import integer
 from semantic_ids.vocabulary import Vocabulary
 
 from onerec.data.dataset import batches
-from onerec.data.schema import HISTORY, Source
+from onerec.data.schema import FeatureBatch
 from onerec.features.batching import training_batch
 from onerec.modules.base import OneRecBase
 from onerec.training.checkpoint import POLICY, output_for
 from onerec.training.cli import add_model_dimensions, training_parser
-from onerec.v2.model import OneRecV2
 
 
 # 各训练阶段采用相同的全局梯度范数上限，限制单批异常梯度的影响。
@@ -63,8 +62,7 @@ def train(args: Namespace, factory: Callable[..., OneRecBase]) -> None:
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), MAX_GRAD_NORM, error_if_nonfinite=True)
                 optimizer.step()
-                if isinstance(model, OneRecV2):
-                    model.balance_experts()
+                model.balance_experts()
                 totals.add(len(targets), ce, balance, shares)
 
             validation = validate(model, batches(valid, args.batch_size))
@@ -76,8 +74,9 @@ def train(args: Namespace, factory: Callable[..., OneRecBase]) -> None:
         output.write_summary(dict(**summary, **output.metadata))
 
 
-def ntp_loss(model: OneRecBase, source: Source, inputs: Tensor, targets: Tensor) -> Tensor:
+def ntp_loss(model: OneRecBase, source: FeatureBatch, inputs: Tensor, targets: Tensor) -> Tensor:
     """对有效 SID 码位取平均，忽略商品之间的补齐位。"""
+    # 模型返回每条列表的对数概率之和，分母只统计实际预测的码字，排除商品分隔位。
     log_probability = model.log_probability(source, inputs, targets)
     return -log_probability.sum() / targets.ne(Vocabulary.pad).sum()
 
@@ -133,10 +132,8 @@ def setup_training(args: Namespace) -> None:
 
 def dimensions(config: dict[str, Any], rows: Sequence[Mapping[str, Any]], args: Namespace) -> dict[str, Any]:
     """沿用准备时的编码维度和历史窗口。"""
-    if args.user_id and args.feature_mode == HISTORY:
-        raise ValueError('仅历史模式不使用用户身份向量')
     user_ids = sorted({row['user_id'] for row in rows}) if args.user_id else None
-    return dict(windows=config['windows'], feature_mode=args.feature_mode, user_ids=user_ids,
+    return dict(windows=config['windows'], user_ids=user_ids,
                 vocab_size=config['vocab_size'], sid_length=config['sid_length'],
                 session_size=config['session_size'], max_history=config['max_history'],
                 d_model=integer(args.d_model, '隐藏维度', 1))

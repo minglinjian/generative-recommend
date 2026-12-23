@@ -11,7 +11,7 @@ from onerec.data.dataset import build_sample
 from onerec.data.schema import SIMULATOR_FILE, Event, SessionInput, VideoFeedback
 from onerec.data.synthetic import playback, video_durations
 
-from .reward import percentile
+from .percentile import percentile
 
 
 class Simulator:
@@ -24,6 +24,7 @@ class Simulator:
         products = load_items(directory / 'items.txt')
         ids = products['item_ids'].tolist()
         self.features = dict(zip(ids, normalize(products['embeddings'])))
+        # 视频时长要和准备数据时一致，因此复用原种子。反馈采样单独使用本轮传入的种子。
         rng = torch.Generator().manual_seed(meta['simulation_seed'])
         self.durations = dict(zip(ids, video_durations(len(ids), rng).tolist()))
         self.rng = torch.Generator().manual_seed(seed)

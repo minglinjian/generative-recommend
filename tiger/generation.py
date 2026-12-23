@@ -58,6 +58,7 @@ class Generator:
         sources = [torch.tensor(history, dtype=torch.long) for history in histories]
         source = pad_sequence(sources, batch_first=True, padding_value=self.catalog.vocabulary.pad).to(device)
         with evaluation_mode(self.model):
+            # 同一批历史只编码一次，后续每轮扩展候选前缀时复用上下文。
             memory, padding = self.model.encode(source)
             beams: list[list[Beam]] = [[((self.catalog.vocabulary.bos,), 0.)] for _ in histories]
             # 最后一步为 EOS，其概率同样影响完整候选排序。

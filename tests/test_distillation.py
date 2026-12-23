@@ -5,8 +5,9 @@ import subprocess
 import sys
 import pytest
 import torch
+from hstu.data.cli import event_paths
 from common.json_io import read_lines, write_lines
-from common.samples import Split
+from common.samples import Split, split_paths
 from distillation.epoch import train_epoch
 from mtgr.data.prepare import prepare
 from mtgr.model import MTGRRanker
@@ -57,8 +58,10 @@ def test_relation_without_mature_labels(prepared, tmp_path, candidates, weight, 
     path = tmp_path / 'requests.txt'
     write_lines(path, requests)
     directory = tmp_path / 'late'
-    prepare(source, directory, window_seconds=10, requests=path)
-    datasets, index, _ = load_data(directory)
+    files = event_paths(source)
+    files['requests'] = path
+    prepare(directory, **files, window_seconds=10)
+    datasets, index, _ = load_data(directory, split_files=split_paths(directory))
     training = datasets[Split.TRAIN]
     position = next(i for i, window in enumerate(training.windows) if window['tokens'][-1]['timestamps'] == 299)
     batch = collate_windows([training[position]])
@@ -79,7 +82,7 @@ def test_relation_without_mature_labels(prepared, tmp_path, candidates, weight, 
 
 
 def test_din_causality_and_empty_history(prepared):
-    datasets, index, _ = load_data(prepared)
+    datasets, index, _ = load_data(prepared, split_files=split_paths(prepared))
     model = DINRanker(len(index.item_ids), fit_features(datasets['train']), dropout=0).eval()
     row = datasets['train'][0]
     batch = collate_windows([row])
@@ -101,17 +104,19 @@ def test_din_causality_and_empty_history(prepared):
                                            ('feature','cosine'), ('relation','mse')])
 def test_training_and_independent_reload(prepared, tmp_path, method, metric):
     teacher_dir = tmp_path / 'teacher'
-    train_teacher(prepared, teacher_dir, epochs=1, d_model=8, nhead=2, num_layers=1)
+    train_teacher(prepared, teacher_dir, split_files=split_paths(prepared),
+                  epochs=1, d_model=8, nhead=2, num_layers=1)
     checkpoint = teacher_dir / 'best.pt'
     before = checkpoint.read_bytes()
     output = tmp_path / 'student'
-    result = train(prepared, output, teacher_checkpoint=checkpoint if method != 'none' else None,
+    result = train(prepared, output, split_files=split_paths(prepared),
+                   teacher_checkpoint=checkpoint if method != 'none' else None,
                    method=method, feature_metric=metric, epochs=1, d_model=4)
     assert checkpoint.read_bytes() == before
     checkpoint.unlink()
     model, state = load_ranker(output / 'best.pt')
     assert result['best_epoch'] == 1 and state['model_type'] == 'din'
-    datasets, _, _ = load_data(prepared)
+    datasets, _, _ = load_data(prepared, split_files=split_paths(prepared))
     inputs = {k:v for k,v in collate_windows([datasets['test'][0]]).items() if k in MODEL_INPUTS}
     model.eval()
     assert torch.isfinite(model(**inputs)).all()

@@ -21,6 +21,7 @@ def evaluate(model: RQVAE, x: Tensor, batch_size: int = 256) -> dict[str, float]
         for batch in x.split(batch_size):
             batch = batch.to(device)
             losses = compute_loss(model(batch), batch)
+            # 批内损失已经取均值，先按样本数还原总量，避免最后一个小批次被赋予过高权重。
             for name, loss in losses.items():
                 totals[name] += float(loss) * len(batch)
         return {name: value / len(x) for name, value in totals.items()}

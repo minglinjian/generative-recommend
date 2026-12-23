@@ -1,6 +1,8 @@
 """点击时间隔离、学习能力和向量产物验证。"""
 import pytest
 import torch
+from common.samples import split_paths
+from hstu.data.cli import event_paths
 from torch.nn import functional as F
 from hstu.audit import audit_batch
 from hstu.data.synthetic import generate
@@ -16,9 +18,9 @@ from hstu.retrieval.export import load_model, export
 
 def test_training_and_export(tmp_path):
     generate(tmp_path/'data', n_users=4, n_items=8, candidates=4, days=40)
-    log = EventLog.load(tmp_path/'data')
-    prepare(tmp_path / 'data', tmp_path / 'samples', max_history=8)
-    rows = load_data(tmp_path / 'samples')[0]['train']
+    log = EventLog.load(**event_paths(tmp_path/'data'))
+    prepare(tmp_path / 'samples', **event_paths(tmp_path / 'data'), max_history=8)
+    rows = load_data(tmp_path / 'samples', split_files=split_paths(tmp_path / 'samples'))[0]['train']
     # 每条样本历史严格早于对应点击，包含曝光及后续多行为。
     targets = [(u, e) for u, events in sorted(log.histories.items()) for e in events
                if e['action'] == 'click' and e['timestamp'] < log.meta['train_end']]
@@ -26,7 +28,8 @@ def test_training_and_export(tmp_path):
     for row, (_, target) in zip(rows, targets):
         assert row['timestamps'].max() < target['timestamp']
         assert row['target'] == log.index.encode(target['item_id'])-1
-    result = train(tmp_path/'samples', tmp_path/'model', epochs=2, d_model=8, num_layers=1)
+    result = train(tmp_path/'samples', tmp_path/'model', split_files=split_paths(tmp_path/'samples'),
+                   epochs=2, d_model=8, num_layers=1)
     assert result['history'][-1]['validation']['cross_entropy'] > 0
     model, _ = load_model(tmp_path/'model/best.pt')
     batch = collate(rows[:4])

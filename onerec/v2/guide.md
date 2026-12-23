@@ -16,45 +16,13 @@ python3 -m onerec.eval.export \
 
 先看输出中 `recommendations` 的第一项。`items` 给出从左到右的展示顺序，`score` 越大，模型越倾向于生成这份列表。每一项都是一份完整方案，展示时取第一份即可。
 
-也可以把 `--request` 及路径替换为 `--history 0 1 2`。只有 ID 时，完整模型将它们作为近期商品，缺失的画像和行为字段用未知值，长期窗口为空。`--filter-history` 可排除已观看商品。
+推理统一使用 `--request` 提供请求。`--filter-history` 可排除已观看商品。
 
 ## 完整实验
 
-在项目根目录执行，默认使用 CPU。已有 Python 3.9 或更高版本及项目依赖时跳过安装。
-
-```bash
-python3 -m venv /tmp/generative-recommend-venv
-source /tmp/generative-recommend-venv/bin/activate
-python3 -m pip install -e '.[dev]'
-```
-
 ### 1. 准备会话数据
 
-V1 和 V2 只需准备一次数据。如果 `artifacts/onerec/shared/data/` 已有配套模拟会话，跳过整个第 1 步。
-
-**准备商品目录。** 如果已有同一批商品的 `artifacts/rqkmeans/data/items.txt` 和 `artifacts/rqkmeans/output/catalog.json`，跳过下面这组命令。也可以用 RQ-VAE 导出的配套向量和目录替换这两个输入。
-
-```bash
-python3 -m rqkmeans.data.prepare --output-dir artifacts/rqkmeans/data --n-items 320
-python3 -m common.sample_checks artifacts/rqkmeans/data
-python3 -m rqkmeans.train \
-  --train-file artifacts/rqkmeans/data/train.txt \
-  --output-dir artifacts/rqkmeans/model --codebook-size 4 --iterations 5
-python3 -m rqkmeans.export --checkpoint artifacts/rqkmeans/model/model.pt --data artifacts/rqkmeans/data/items.txt --output-dir artifacts/rqkmeans/output
-```
-
-**生成模拟会话。** 同一批商品只需运行一次。
-
-```bash
-python3 -m onerec.data.prepare \
-  --catalog artifacts/rqkmeans/output/catalog.json \
-  --items artifacts/rqkmeans/data/items.txt \
-  --output-dir artifacts/onerec/shared/data
-```
-
-打开 `shared/data/sessions.txt` 看第一行。默认每次请求展示 5 个视频，每个视频都有观看时长和点赞记录。再看 `shared/data/meta.txt` 的 `counts`，训练、验证、测试三份样本都应非空。后续步骤共用这份数据。想知道一行样本如何对应用户历史和目标列表，可以跟着[测试集第一条样本](../data/schema.md#还原一次测试请求)看。
-
-准备时用 `--max-history` 截取历史，用 `--min-reward`（默认 0.4）筛选监督样本。`train.txt` 保存编码后的特征、解码输入和标签，`reward_train.txt` 保留全部曝光的特征和奖励，`requests_train.txt` 供偏好采样，`tiger_train.txt` 供单商品对照。训练从样本目录的 `config.txt` 读取模型维度，按 `validation.txt` 选模。`test.txt` 留给独立评估。
+先按[共享指南](../guide.md#完整实验)安装依赖、生成商品目录和会话。已有配套的 `artifacts/onerec/shared/data/` 可直接从第 2 步开始。两版共用这份数据。
 
 ## 训练流程
 
@@ -121,12 +89,7 @@ python3 -m onerec.v2.alignment.train \
 
 先检查对齐模型的测试集指标。将权重路径中的 `alignment` 换成 `sft`，可比较监督模型和对齐模型。
 
-| 检查什么 | 看哪些字段 | 怎么判断 |
-|---|---|---|
-| 列表能否使用 | `valid_sid`、`complete`、`duplicate_rate` | 前两项应为 1，重复率应为 0 |
-| 选中了多少相关视频 | `recall`、`precision` | 分别以相关视频数和列表长度为分母 |
-| 高反馈视频是否排在前面 | `ndcg` | 同一测试集上越高越好 |
-| 推荐是否集中 | `coverage`、`diversity` | 分别看整个测试集覆盖的商品比例和单份列表内的差异 |
+指标含义和检查顺序见[列表评估指标](../guide.md#评估指标)。
 
 ```bash
 python3 -m onerec.eval.evaluate \
@@ -138,37 +101,10 @@ python3 -m onerec.eval.evaluate \
 
 ## 6. 推理
 
-用第一条测试请求查看实际顺序。
-
-```bash
-python3 -m onerec.eval.export \
-  --checkpoint artifacts/onerec/v2/alignment/best.pt \
-  --catalog artifacts/onerec/shared/data/catalog.json \
-  --request artifacts/onerec/shared/data/request.txt
-```
-
-## 7. 特征消融
-
-保持网络和样本不变，对比输入特征。`history` 只看最近有效观看的商品序列，全部跳过时回退到最近曝光。`profile` 增加三组画像。上面的默认模型 `full` 使用画像、短期曝光和长期有效行为。
-
-```bash
-data=artifacts/onerec/shared/data
-for mode in history profile; do
-  out="artifacts/onerec/v2/sft_$mode"
-  python3 -m onerec.v2.train --feature-mode "$mode" --num-layers 2 --experts 4 --top-k 2 \
-    --train-file "$data/train.txt" --validation-file "$data/validation.txt" \
-    --output-dir "$out"
-  python3 -m onerec.eval.evaluate --checkpoint "$out/best.pt" --catalog "$data/catalog.json" \
-    --test-file "$data/test.txt" --items "$data/items.txt"
-done
-```
-
-与 `sft/best.pt` 的评估结果比较。输入窗口和编码方式也会随模式变化，单次结果无法分离各因素的贡献。
+按[快速体验](#快速体验)加载对齐权重，用第一条测试请求核对展示顺序。
 
 ## 常用调整
 
-- 准备数据时用 `--users`、`--sessions`、`--session-size` 调整用户数、每人请求数、列表长度，默认分别为 32、28、5。
-- `--short-limit` 和 `--long-limit` 默认是 20 和 100。含画像的模式可加 `--user-id`，训练集外的用户映射为未知。
 - `--kv-heads` 必须整除 `--nhead`。用 `--bias-step 0` 可以关闭专家偏置更新。
 - 奖励验证与对齐的 `--dislike-rate` 默认为 0.3。比较首批曝光时保持种子、批大小、权重和模拟参数一致。
 - `--epochs` 控制曝光轮数，`--updates` 控制每批更新次数。整批优势为零时跳过更新。
@@ -179,8 +115,4 @@ done
 
 **为什么某一批没有更新？** 先看这一批的 `advantages`。所有视频的优势都为零时，GBPO 跳过该批。分位数大量并列或者历史桶为空时可能出现这种情况。
 
-**输出目录非空怎么办？** 重跑时为该步骤指定新的输出目录，并同步更新后续命令中读取这些产物的路径。
-
-**没有可用训练样本怎么办？** 先检查三段时间是否都有带历史、反馈已成熟的请求。再检查准备阶段的 `--min-reward` 是否过高。
-
-**权重和目录不匹配怎么办？** 推理时使用准备目录中的 `catalog.json`。更换商品库或重新量化后，需要重新准备数据并训练下游模型。
+输出目录非空、训练样本不足或权重与目录不匹配时，见[共享排查步骤](../guide.md#常见问题)。

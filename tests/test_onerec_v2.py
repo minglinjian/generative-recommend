@@ -3,42 +3,44 @@ import torch
 import pytest
 
 from onerec.modules.generation import Generator
-from onerec.v2.alignment.advantages import advantages
-from onerec.v2.reward.reward import percentile
-from onerec.v2.moe import BalancedMoE
+from onerec.modules.moe import BalancedMoE
+from onerec.training.advantages import advantages
+from onerec.reward.percentile import percentile
 from onerec.v2.model import OneRecV2
-from onerec.v2.alignment.policy import gbpo, sample
-from semantic_ids.catalog import Catalog
+from onerec.training.losses import gbpo
+from onerec.training.policy import sample
+from onerec.data.dataset import collate_user_features
 from semantic_ids.vocabulary import Vocabulary
 
 
-def test_history_mask_and_policy_replay():
+def test_history_mask_and_policy_replay(request_data, history_requests):
     torch.manual_seed(42)
-    catalog = Catalog([10, 20, 30, 40, 50], [[0], [0], [1], [1], [2]], [3])
+    catalog, windows, _, _ = request_data
     model = OneRecV2(vocab_size=catalog.vocabulary.size, sid_length=len(catalog.sizes),
-                     session_size=3, num_layers=2, nhead=4, kv_heads=2, experts=3, top_k=2)
+                     session_size=3, windows=windows, num_layers=2, nhead=4, kv_heads=2, experts=3, top_k=2)
     assert not hasattr(model, 'encoder')
-    exposure = sample(Generator(model, catalog), [[10], [20, 30]])
+    contexts = [r['context'] for r in history_requests[:2]]
+    exposure = sample(Generator(model, catalog), contexts)
     assert all(len(set(items)) == 3 for items in exposure.items)
     current = exposure.probabilities(model)
     torch.testing.assert_close(current, exposure.old)
     assert current.requires_grad and not exposure.old.requires_grad
     # 同一个短历史单独推理与补齐后批量推理应一致。
-    source = exposure.source[:1, :len(catalog.sizes)]
+    source = collate_user_features(catalog, contexts[:1])
     inputs = exposure.inputs[:, :-1]
     torch.testing.assert_close(model(source, inputs[:1]), model(exposure.source, inputs)[:1])
-    assert exposure.source[0, -1] == Vocabulary.pad
+    assert exposure.source.short[0, -1, 0] == Vocabulary.pad
     with pytest.raises(ValueError, match='KV'):
         OneRecV2(vocab_size=catalog.vocabulary.size, sid_length=len(catalog.sizes),
-                 session_size=3, nhead=4, kv_heads=3)
+                 session_size=3, windows=windows, nhead=4, kv_heads=3)
 
 
-def test_bias_only_changes_selection():
+def test_bias_only_changes_selection(request_data):
     layer = BalancedMoE(4, 8, 2, 1, 0.)
     layer.bias.copy_(torch.tensor([-0.1, 0.1]))
     gates, indices = layer.select(torch.tensor([[0.55, 0.45]]))
     assert indices.item() == 1 and gates.item() == pytest.approx(0.45)
-    model = OneRecV2(vocab_size=10, sid_length=2, session_size=2, experts=2, bias_step=0.01)
+    model = OneRecV2(vocab_size=10, sid_length=2, session_size=2, windows=request_data[1], experts=2, bias_step=0.01)
     expert = model.blocks[0].ffn
     expert.usage = torch.tensor([0.8, 0.2])
     model.balance_experts()

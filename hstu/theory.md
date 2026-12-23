@@ -34,12 +34,4 @@ SiLU 注意力权重不是概率，可能为负，也不保证和为 1。注意�
 
 本项目使用可读 dense 实现，不依赖官方 jagged/FBGEMM 算子，也不声称复现工业吞吐。MTGR 在归一化、特征和掩码上存在差异，使用[独立实现](../mtgr/README.md)，不在此骨干中叠加条件分支。学习调用链时继续阅读具体任务文档即可。
 
-## 共享实现的职责
-
-| 位置 | 职责 |
-|---|---|
-| [data/](data/schema.md) | 曝光协议、延迟反馈模拟与完整事件序列校验 |
-| [inputs.py](inputs.py) | 行为 ID、输入校验、序列编码与补齐 |
-| [backbone.py](backbone.py) | 排序与向量路线共享的 HSTUBlock |
-| [ranking/](ranking/README.md) | 候选级 Dataset、三目标头、损失与排序指标 |
-| [retrieval/](retrieval/README.md) | 下一次点击目标、用户/商品编码与向量输出 |
+[排序](ranking/theory.md)和[召回](retrieval/theory.md)共用[事件输入](inputs.py)与[骨干实现](backbone.py)，各自训练权重。数据边界见[曝光与反馈协议](data/schema.md)。

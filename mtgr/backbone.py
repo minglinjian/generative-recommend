@@ -74,6 +74,7 @@ class MTGRBlock(nn.Module):
         # 论文按总长度缩放；固定分母避免未来/无关候选的数量影响当前结果。
         # 此配置随模型保存，不能因推理 batch 或请求候选数量变化而改变。
         scores = heads(q) @ heads(k).transpose(-1, -2)
+        # 所有注意力头共享同一份可见性规则，增加单例头维后按头广播。
         weights = F.silu(scores) * allowed.unsqueeze(1) / self.attention_scale
         values = (weights @ heads(v)).transpose(1, 2).reshape(batch, length, dimension)
         update = self.output(self.output_norm(u * values, groups))

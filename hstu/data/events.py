@@ -3,8 +3,7 @@ import bisect
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from functools import cached_property
-from pathlib import Path
-from typing import Optional, cast
+from typing import cast
 
 from common.json_io import fingerprint, read_lines, write_lines
 from common.samples import Split
@@ -68,29 +67,23 @@ class EventLog:
     @classmethod
     def load(
         cls,
-        directory: Optional[FilePath] = None,
         *,
-        items: Optional[FilePath] = None,
-        requests: Optional[FilePath] = None,
-        feedback: Optional[FilePath] = None,
-        meta_file: Optional[FilePath] = None,
+        items: FilePath,
+        requests: FilePath,
+        feedback: FilePath,
+        meta_file: FilePath,
     ) -> 'EventLog':
         """按路径读取商品、请求、反馈和清单，校验并返回 EventLog。
 
         这里只读取数据、建立索引，不训练模型，也不写文件。
 
-        :param directory: 可选，原始日志所在目录，未指定目录时须传齐四个文件路径。
-        :param items: 可选，商品文件路径。
-        :param requests: 可选，记录候选商品和曝光时间的请求日志路径。
-        :param feedback: 可选，记录曝光后行为及时间的反馈日志路径。
-        :param meta_file: 可选，记录观察窗口与切分边界的清单路径。
+        :param items: 商品文件路径。
+        :param requests: 记录候选商品和曝光时间的请求日志路径。
+        :param feedback: 记录曝光后行为及时间的反馈日志路径。
+        :param meta_file: 记录观察窗口与切分边界的清单路径。
         """
         files = dict(items=items, requests=requests, feedback=feedback, meta=meta_file)
-        if directory is not None:
-            files = {name: path or Path(directory) / f'{name}.txt' for name, path in files.items()}
-        if any(path is None for path in files.values()):
-            raise ValueError('未指定数据目录时须提供全部曝光日志文件')
-        payload = {name: read_lines(path) for name, path in files.items() if path is not None}
+        payload = {name: read_lines(path) for name, path in files.items()}
         return cls(cast(EventPayload, payload))
 
     def __init__(self, payload: EventPayload) -> None:

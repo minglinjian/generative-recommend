@@ -6,7 +6,7 @@ from pathlib import Path
 
 from common.schema import JsonRow
 
-from .samples import Split
+from .samples import Split, split_paths
 
 ARTIFACTS = Path('artifacts')
 RQ_VAE = ARTIFACTS / 'rqvae'
@@ -57,16 +57,16 @@ def add_sample_files(
     :param root: 实验根目录，默认从其 data 子目录读取样本。
     :param splits: 可选，需要暴露文件选项的切分名称。
     """
-    data = root / 'data'
+    paths = split_paths(root / 'data', splits)
     if Split.TRAIN in splits:
-        parser.add_argument('--train-file', type=Path, default=data / f'{Split.TRAIN}.txt',
+        parser.add_argument('--train-file', type=Path, default=paths[Split.TRAIN],
                             help='已准备好的训练样本')
     if Split.VALIDATION in splits:
         parser.add_argument('--validation-file', type=Path,
-                            default=data / f'{Split.VALIDATION}.txt',
+                            default=paths[Split.VALIDATION],
                             help='验证样本，用于比较模型在留出数据上的表现')
     if Split.TEST in splits:
-        parser.add_argument('--test-file', type=Path, default=data / f'{Split.TEST}.txt',
+        parser.add_argument('--test-file', type=Path, default=paths[Split.TEST],
                             help='测试样本，用于报告最终指标')
     parser.epilog = '从训练文件所在目录读取模型输入配置，独立评估从所选切分所在目录读取。'
 

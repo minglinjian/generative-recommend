@@ -29,6 +29,7 @@ def logit_loss(student: Tensor, teacher: Tensor, temperature: float = 1.) -> Ten
     validate_temperature(temperature)
     if student.shape != teacher.shape or student.numel() == 0:
         raise ValueError('蒸馏 logits 必须非空且形状一致')
+    # 二分类的正负两项分别用 s 和 -s 表示，温度越高分布越平缓，梯度只回到学生。
     s, t = student / temperature, teacher.detach() / temperature
     log_s = torch.stack((F.logsigmoid(s), F.logsigmoid(-s)), -1)
     log_t = torch.stack((F.logsigmoid(t), F.logsigmoid(-t)), -1)
@@ -75,6 +76,7 @@ def relation_loss(
         if selected.sum() < 2:
             skipped += 1
             continue
+        # 这里沿同组候选归一化，比较候选之间的相对偏好，各行为的预测概率已在前面取均值。
         log_s = F.log_softmax(s[selected] / temperature, dim=0)
         log_t = F.log_softmax(t[selected] / temperature, dim=0)
         losses.append(F.kl_div(log_s, log_t, log_target=True, reduction='sum') * temperature**2)

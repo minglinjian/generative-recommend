@@ -1,16 +1,15 @@
 """下一次点击准备：目标按点击时间切分，历史不含同秒事件。"""
 import bisect
-from typing import Optional, cast
 
 from common.cli import HSTU_EVENTS, parser_for
 from common.samples import Split, save_samples
 from common.schema import FilePath, Manifest
-from common.sequences import DEFAULT_HISTORY, STORAGE, add_history_limit, build_sample, slice_history
+from common.sequences import DEFAULT_HISTORY, STORAGE, add_history_limit, slice_history
 from hstu.data import RETRIEVAL_TASK
 from hstu.data.checks import validate_references
 from hstu.data.cli import add_event_files
 from hstu.data.events import EventLog
-from hstu.data.schema import ClickExample, ClickReference
+from hstu.data.schema import ClickReference
 from .dataset import encode_history
 
 
@@ -39,39 +38,26 @@ def click_references(log: EventLog, split: str) -> list[ClickReference]:
     return rows
 
 
-def click_examples(log: EventLog, split: str, max_history: int) -> list[ClickExample]:
-    """按指定历史长度展开点击样本，供测试和调试调用。
-
-    :param log: 已关联曝光与反馈并建立用户历史索引的事件日志。
-    :param split: 要读取的固定切分名称。
-    :param max_history: 最多保留的最近历史事件数，不含当前候选。
-    """
-    return [cast(ClickExample, build_sample(row, log.histories, max_history))
-            for row in click_references(log, split)]
-
-
 def prepare(
-    source_dir: Optional[FilePath],
     output_dir: FilePath,
     *,
-    items: Optional[FilePath] = None,
-    requests: Optional[FilePath] = None,
-    feedback: Optional[FilePath] = None,
-    meta_file: Optional[FilePath] = None,
+    items: FilePath,
+    requests: FilePath,
+    feedback: FilePath,
+    meta_file: FilePath,
     max_history: int = DEFAULT_HISTORY,
 ) -> Manifest:
     """保存包含严格历史和目标商品的点击样本。
 
-    :param source_dir: 原始曝光日志目录，逐项提供文件路径时可省略。
     :param max_history: 每条样本保存的最近历史上限。
     :param output_dir: 写入本次产物的目录，须不存在或为空。
-    :param items: 可选，商品文件路径。
-    :param requests: 可选，记录候选商品和曝光时间的请求日志路径。
-    :param feedback: 可选，记录曝光后行为及时间的反馈日志路径。
-    :param meta_file: 可选，记录观察窗口与切分边界的清单路径。
+    :param items: 商品文件路径。
+    :param requests: 记录候选商品和曝光时间的请求日志路径。
+    :param feedback: 记录曝光后行为及时间的反馈日志路径。
+    :param meta_file: 记录观察窗口与切分边界的清单路径。
     :return: 写入准备目录的样本清单，包含切分条数和指纹。
     """
-    log = EventLog.load(source_dir, items=items, requests=requests, feedback=feedback, meta_file=meta_file)
+    log = EventLog.load(items=items, requests=requests, feedback=feedback, meta_file=meta_file)
     splits = {s: click_references(log, s) for s in Split.ALL}
     validate_references(splits, log, retrieval=True)
     examples = {}
@@ -100,7 +86,7 @@ def main() -> None:
     add_event_files(parser, HSTU_EVENTS)
     add_history_limit(parser)
     parser.add_argument('--output-dir', required=True, help='新建或空的输出目录')
-    prepare(source_dir=None, **vars(parser.parse_args()))
+    prepare(**vars(parser.parse_args()))
 
 
 if __name__ == '__main__':

@@ -2,7 +2,7 @@
 from bisect import bisect_right
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final, Optional, TypedDict, Union
+from typing import Final, TypedDict
 
 from torch import Tensor
 
@@ -98,8 +98,6 @@ SessionSplits = dict[str, list[SessionSample]]
 
 # —— 特征分桶协议 ——
 
-HISTORY, PROFILE, FULL = 'history', 'profile', 'full'
-MODES = (HISTORY, PROFILE, FULL)
 USERS_FILE = 'users.txt'
 SHORT_LIMIT = 20
 LONG_LIMIT = 100
@@ -126,14 +124,10 @@ class FeatureConfig(TypedDict):
 
 @dataclass
 class FeatureBatch:
-    history: Tensor
-    users: list[Optional[int]]
+    users: list[int]
     profile: Tensor
     short: Tensor
     long: Tensor
-
-
-Source = Union[Tensor, FeatureBatch]
 
 
 def validate_profile(profile: Mapping[str, int], timestamp: int) -> None:

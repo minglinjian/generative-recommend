@@ -49,8 +49,8 @@ def save_samples(
     )
     directory = Path(directory)
     with reserve_output_dir(directory):
-        for split in Split.ALL:
-            write_lines(directory / f'{split}.txt', splits[split])
+        for split, path in split_paths(directory).items():
+            write_lines(path, splits[split])
         if input_config is not None:
             write_lines(directory / INPUT_CONFIG, [input_config])
         if write_assets is not None:
@@ -63,30 +63,33 @@ def load_samples(
     directory: FilePath,
     task: str,
     *,
-    split_files: Optional[SplitFiles] = None,
+    split_files: SplitFiles,
 ) -> tuple[dict[str, list[JsonRow]], Manifest]:
-    """读取指定切分。省略文件映射时读取目录下的全部切分。
+    """读取指定切分。
 
     :param directory: 保存样本清单及关联文件的目录。
     :param task: 数据或权重所属的任务标识。
-    :param split_files: 可选，只读取映射中列出的切分，省略整个映射时读取目录中的全部切分。
+    :param split_files: 按切分名称指定的样本文件路径。
     :return: 各切分的原始记录列表及原始清单。
     """
     directory = Path(directory)
     manifest, = read_lines(directory / 'meta.txt')
     if manifest['version'] != 1 or manifest['task'] != task:
         raise ValueError('样本任务或版本不匹配')
-    files = split_files if split_files is not None else {s: directory / f'{s}.txt' for s in Split.ALL}
-    return {split: read_lines(path) for split, path in files.items()}, cast(Manifest, manifest)
+    return {split: read_lines(path) for split, path in split_files.items()}, cast(Manifest, manifest)
 
 
-def training_files(directory: FilePath, files: Optional[SplitFiles]) -> SplitFiles:
-    """训练和选模只打开这两个切分，独立评估另行指定文件。"""
-    return {s: files[s] if files is not None else Path(directory) / f'{s}.txt' for s in Split.FIT}
+def split_paths(directory: FilePath, splits: Sequence[str] = Split.ALL) -> dict[str, Path]:
+    """按准备阶段的命名规则生成指定切分的文件路径。"""
+    return {split: Path(directory) / f'{split}.txt' for split in splits}
 
 
-def load_inputs(directory: FilePath, files: Optional[SplitFiles]) -> tuple[dict[str, list[JsonRow]], JsonRow]:
+def training_files(split_files: SplitFiles) -> SplitFiles:
+    """训练与选模只读取训练集和验证集。"""
+    return {split: split_files[split] for split in Split.FIT}
+
+
+def load_inputs(directory: FilePath, split_files: SplitFiles) -> tuple[dict[str, list[JsonRow]], JsonRow]:
     """读取模型输入及其配置，不加载离线清单。"""
-    paths = files if files is not None else {s: Path(directory) / f'{s}.txt' for s in Split.ALL}
     config, = read_lines(Path(directory) / INPUT_CONFIG)
-    return {name: read_lines(path) for name, path in paths.items()}, config
+    return {name: read_lines(path) for name, path in split_files.items()}, config

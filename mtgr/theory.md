@@ -70,21 +70,7 @@ X → GroupLN → UVQK 映射
 
 `schema.py` 用 `TokenGroup` 枚举标识语义组（如 `TokenGroup.TARGET`），用 `NumericFeatures` 的字段顺序确定数值列。用户统计字段、词表大小、特征维度和版本由 `FeatureSchema` 统一管理；编码器、标准化、数据校验和 DIN 共用该协议。行为词表与任务顺序复用 `hstu.data.events`，相关维度从定义推导。
 
-| 文件 | 职责 |
-|---|---|
-| `data/synthetic.py` | 复用现有多行为模拟器，增加日内多请求和固定商品属性 |
-| `data/prepare.py` | 原始日志校验、固定时间切分、按历史时点计算特征 |
-| `data/windows.py` | 聚合请求，编码静态历史、实时前缀与候选 |
-| `data/dataset.py` | 读取窗口、张量转换与批次补齐 |
-| `features.py` | 只用训练 Token 拟合分组数值标准化与类别词表 |
-| `tokenizer.py` | 用户标量、行为、候选的独立非线性映射 |
-| `masking.py` | 按语义组和事件时间构造注意力权限 |
-| `backbone.py` | 两处 Group LayerNorm、SiLU 注意力、U 门控及残差 |
-| `model.py` | 组装骨干，输出候选三目标 logits |
-| `epoch.py` | 提取候选、过滤未成熟标签、计算损失并更新参数 |
-| `train.py`、`evaluate.py`、`export.py` | 训练选模、固定测试集评估、单请求候选排序 |
-
-MTGR 使用 `common/` 读写数据、校验指纹、存储序列和保护输出目录。它与 HSTU 排序共用曝光和标签成熟规则、数据校验、损失函数及排序指标。
+[代码组织](README.md#代码组织)列出各模块职责。要核对训练目标，从[曝光与反馈协议](../hstu/data/schema.md)读到 HSTU 排序共用的[成熟标签损失](../hstu/ranking/losses.py)和[排序指标](../hstu/ranking/metrics.py)。
 
 ## MTGR 怎样指导 DIN 学习？
 

@@ -12,6 +12,7 @@ class PrefixTree:
 
         :param catalog: 商品 ID 与消歧后 SID 的映射及配套词表。
         """
+        # 完整路径用于反查商品，前缀用于约束下一步可选的码字，两种查询共用同一套编码。
         children: dict[TokenSequence, set[int]] = {}
         self.token_to_item: dict[TokenSequence, ItemId] = {}
         for item, sid in catalog.item_to_sid.items():

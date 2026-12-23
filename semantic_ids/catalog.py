@@ -123,5 +123,6 @@ class Catalog:
         integer(max_history, '最大历史长度', 1)
         if not history:
             raise ValueError('历史必须非空，最大历史长度必须为正数')
+        # 先按商品数截断，再展开码字，保证窗口起点落在完整商品的开头。
         return [token for item in history[-max_history:]
                 for token in self.vocabulary.encode(self.item_to_sid[item])]

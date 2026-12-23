@@ -62,4 +62,4 @@ features: [[五维数值], ...]
 
 ## 蒸馏需要额外的标签文件吗？
 
-无需额外生成标签文件。DIN 基线直接学习真实标签。蒸馏还读取 `--teacher-checkpoint` 指定的 MTGR 权重，复用相同的训练样本和特征统计，沿用教师的 Token 上限。教师在训练时按同一批候选生成信号，`logit` 使用预测分数，`feature` 对齐候选表示，`relation` 按请求比较候选关系。
+无需额外标签。蒸馏复用同一批候选、特征统计和教师的 Token 上限。训练时用 `--teacher-checkpoint` 加载 MTGR，按候选位置生成[三种蒸馏信号](../../distillation/theory.md#三种方法分别传递什么)。

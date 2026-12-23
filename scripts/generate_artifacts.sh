@@ -46,7 +46,7 @@ python3 -m tiger.evaluate --checkpoint artifacts/tiger/model/best.pt --catalog a
 echo '正在生成：onerec'
 one=artifacts/onerec
 data="$one/shared/data"
-# V1 和 V2 共用固定切分和监督训练循环。准备时写入画像和已成熟的历史，训练按批编码 SID。
+# V1 和 V2 共用固定切分和监督训练循环。准备时编码 SID，训练和推理统一组装 FeatureBatch。
 python3 -m onerec.data.prepare --catalog artifacts/rqkmeans/output/catalog.json --items artifacts/rqkmeans/data/items.txt --output-dir "$data"
 python3 -m common.sample_checks "$data"
 python3 -m onerec.v1.train \
@@ -84,27 +84,7 @@ python3 -m onerec.v2.alignment.train --checkpoint "$one/v2/sft/best.pt" \
   --simulation-dir "$data" \
   --catalog "$data/catalog.json" \
   --output-dir "$one/v2/alignment"
-# 每版复用自己的完整特征模型，只改变输入模式。
-ablations=()
-for mode in history profile; do
-  for family in v1 v2; do
-    layers=1
-    variant="v1/moe_${mode}"
-    if [[ "$family" == v2 ]]; then
-      layers=2
-      variant="v2/sft_${mode}"
-    fi
-    python3 -m "onerec.$family.train" --feature-mode "$mode" --experts 4 --top-k 2 --num-layers "$layers" \
-      --train-file "$data/train.txt" --validation-file "$data/validation.txt" \
-      --output-dir "$one/$variant"
-    ablations+=("$variant")
-  done
-done
-weights=()
-for variant in "${ablations[@]}"; do
-  weights+=("$one/$variant/best.pt")
-done
-for variant in v1/dense v1/moe v1/alignment v2/sft v2/alignment "${ablations[@]}"; do
+for variant in v1/dense v1/moe v1/alignment v2/sft v2/alignment; do
   python3 -m onerec.eval.evaluate \
     --test-file "$data/test.txt" \
     --catalog "$data/catalog.json" \
@@ -120,19 +100,15 @@ python3 -m onerec.eval.benchmark \
   --items "$data/items.txt" \
   --dense "$one/v1/dense/best.pt" --moe "$one/v1/moe/best.pt" --alignment "$one/v1/alignment/best.pt" \
   --v2 "$one/v2/sft/best.pt" --gbpo "$one/v2/alignment/best.pt" \
-  --ablation "${weights[@]}" --output-dir "$one/output"
+  --output-dir "$one/output"
 
+# 原始日志写入各模块 CLI 约定的目录，准备命令共用四个文件的默认路径。
 echo '正在生成：hstu/data'
 python3 -m hstu.data.synthetic --output-dir artifacts/hstu/shared/events --n-users 8 --n-items 32 --days 60
 
 # 排序与 MTGR 的 history.jsonl 均记录按整轮成熟标签数汇总的各任务 BCE。
 echo '正在生成：hstu/ranking'
-python3 -m hstu.ranking.data.prepare \
-  --items artifacts/hstu/shared/events/items.txt \
-  --requests artifacts/hstu/shared/events/requests.txt \
-  --feedback artifacts/hstu/shared/events/feedback.txt \
-  --meta-file artifacts/hstu/shared/events/meta.txt \
-  --output-dir artifacts/hstu/ranking/data
+python3 -m hstu.ranking.data.prepare --output-dir artifacts/hstu/ranking/data
 python3 -m common.sample_checks artifacts/hstu/ranking/data
 python3 -m hstu.ranking.train \
   --train-file artifacts/hstu/ranking/data/train.txt \
@@ -144,12 +120,7 @@ python3 -m hstu.ranking.evaluate --checkpoint artifacts/hstu/ranking/model/best.
   --test-file artifacts/hstu/ranking/data/test.txt > artifacts/hstu/ranking/output/evaluation.json
 
 echo '正在生成：hstu/retrieval'
-python3 -m hstu.retrieval.data.prepare \
-  --items artifacts/hstu/shared/events/items.txt \
-  --requests artifacts/hstu/shared/events/requests.txt \
-  --feedback artifacts/hstu/shared/events/feedback.txt \
-  --meta-file artifacts/hstu/shared/events/meta.txt \
-  --output-dir artifacts/hstu/retrieval/data
+python3 -m hstu.retrieval.data.prepare --output-dir artifacts/hstu/retrieval/data
 python3 -m common.sample_checks artifacts/hstu/retrieval/data
 python3 -m hstu.retrieval.train \
   --train-file artifacts/hstu/retrieval/data/train.txt \
@@ -161,12 +132,7 @@ python3 -m hstu.retrieval.evaluate --checkpoint artifacts/hstu/retrieval/model/b
 # MTGR、DIN 和蒸馏共用窗口数据，准备时完成组窗和特征编码，模型直接消费批次。
 echo '正在生成：mtgr'
 python3 -m mtgr.data.synthetic --output-dir artifacts/mtgr/events --n-users 8 --n-items 32 --days 60
-python3 -m mtgr.data.prepare \
-  --items artifacts/mtgr/events/items.txt \
-  --requests artifacts/mtgr/events/requests.txt \
-  --feedback artifacts/mtgr/events/feedback.txt \
-  --meta-file artifacts/mtgr/events/meta.txt \
-  --output-dir artifacts/mtgr/data
+python3 -m mtgr.data.prepare --output-dir artifacts/mtgr/data
 python3 -m common.sample_checks artifacts/mtgr/data
 python3 -m mtgr.train \
   --train-file artifacts/mtgr/data/train.txt \
@@ -244,6 +210,8 @@ for path, schema in [
     *((path, Recommendation) for path in Path('artifacts/onerec').glob('*/*/recommendations.json')),
 ]:
     result = json.loads(path.read_text(encoding='utf-8'))
+    if schema is Recommendation and not result['history']:
+        raise ValueError(f'{path} 缺少从请求曝光中提取的商品历史')
     rows = result if schema is Prediction else result['recommendations']
     if not rows or any(set(row) != schema.__required_keys__ for row in rows):
         raise ValueError(f'{path} 的推荐字段与 {schema.__name__} 不一致')

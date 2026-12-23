@@ -1,6 +1,7 @@
 """小型 Encoder–Decoder：显式目标右移由数据层完成，模型负责掩码与损失。"""
 import math
-from typing import Optional, TypedDict
+from abc import ABC, abstractmethod
+from typing import Generic, Optional, TypedDict, TypeVar
 
 import torch
 from torch import Tensor, nn
@@ -20,7 +21,10 @@ class TransformerConfig(TypedDict):
     dropout: float
 
 
-class SIDTransformer(nn.Module):
+SourceT = TypeVar('SourceT')
+
+
+class SIDTransformer(nn.Module, ABC, Generic[SourceT]):
     def __init__(
         self,
         vocab_size: int,
@@ -34,7 +38,7 @@ class SIDTransformer(nn.Module):
         *,
         target_length: Optional[int] = None,
     ) -> None:
-        """构建共享词嵌入、独立位置表和因果解码器。
+        """构建共享词嵌入、目标位置表和因果解码器。
 
         :param vocab_size: 包括特殊标记和所有 SID 位置区间的词表大小。
         :param sid_length: 单件商品的 SID 位置数，包含目录消歧位。
@@ -64,7 +68,6 @@ class SIDTransformer(nn.Module):
             dropout=dropout,
         )
         self.embedding = nn.Embedding(vocab_size, d_model, padding_idx=Vocabulary.pad)
-        self.source_positions = nn.Embedding(max_history * sid_length, d_model)
         self.target_positions = nn.Embedding(sid_length + 1 if target_length is None else target_length, d_model)
         self.dropout = nn.Dropout(dropout)
         self._build_blocks(d_model, nhead, num_layers, dim_feedforward, dropout)
@@ -90,14 +93,9 @@ class SIDTransformer(nn.Module):
         return self.dropout(self.embedding(tokens) * math.sqrt(self.config['d_model'])
                             + positions(position_ids))
 
-    def encode(self, source: Tensor) -> tuple[Tensor, Tensor]:
-        """将历史 [B,S] 编码为 [B,S,D] 和布尔掩码 [B,S]，True 表示补齐。
-
-        :param source: 历史商品展开并补齐后的 token [B,S]。
-        """
-        embedded = self._embed(source, self.source_positions)
-        padding = source.eq(Vocabulary.pad)
-        return self.encoder(embedded, src_key_padding_mask=padding), padding
+    @abstractmethod
+    def encode(self, source: SourceT) -> tuple[Tensor, Tensor]:
+        """根据任务输入生成历史表示及补齐掩码。"""
 
     def decode(self, decoder_input: Tensor, memory: Tensor, source_padding: Tensor) -> Tensor:
         """用右移输入 [B,T] 查询历史 [B,S,D]，得到词表分数 [B,T,V]。
@@ -108,16 +106,17 @@ class SIDTransformer(nn.Module):
         """
         embedded = self._embed(decoder_input, self.target_positions)
         length = decoder_input.shape[1]
+        # 行是预测位置，列是可读取的输入位置。严格上三角屏蔽未来，保留当前位置的已知输入。
         causal = torch.ones(length, length, dtype=torch.bool, device=decoder_input.device).triu(1)
         hidden = self.decoder(embedded, memory, tgt_mask=causal,
                               tgt_key_padding_mask=decoder_input.eq(Vocabulary.pad),
                               memory_key_padding_mask=source_padding)
         return self.output(hidden)
 
-    def forward(self, source: Tensor, decoder_input: Tensor) -> Tensor:
-        """历史 [B,S] 与右移目标 [B,T] 均为 int64，输出词表分数 [B,T,V]。
+    def forward(self, source: SourceT, decoder_input: Tensor) -> Tensor:
+        """根据历史和右移目标 [B,T]，输出词表分数 [B,T,V]。
 
-        :param source: 历史商品展开并补齐后的 token [B,S]。
+        :param source: 任务定义的历史输入。
         :param decoder_input: 右移后的解码 token [B,T]，每行从起始标记开始。
         """
         memory, padding = self.encode(source)

@@ -3,7 +3,7 @@ import torch
 from torch import Tensor, nn
 
 from onerec import V1
-from onerec.data.schema import Source
+from onerec.data.schema import FeatureBatch
 from onerec.modules.base import OneRecBase
 from onerec.modules.moe import SparseMoE
 
@@ -11,7 +11,7 @@ from onerec.modules.moe import SparseMoE
 class OneRecV1(OneRecBase):
     architecture = V1
 
-    def encode(self, source: Source) -> tuple[Tensor, Tensor]:
+    def encode(self, source: FeatureBatch) -> tuple[Tensor, Tensor]:
         tokens, padding = self.context(source)
         return self.encoder(tokens, src_key_padding_mask=padding), padding
 

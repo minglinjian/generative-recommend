@@ -59,6 +59,7 @@ class FeatureTokenizer(nn.Module):
             encoded = torch.where(categories == category, i, encoded)
         # 同一列在用户属性和商品特征中含义不同，按 Token 组取对应的训练统计量。
         numeric = (numerics - self.means[groups]) / self.scales[groups]
+        # 沿通道轴合并同一位置的各类特征，保留序列轴以便和可见性掩码逐行对齐。
         inputs = torch.cat([self.items(item_ids), self.categories(encoded),
                             self.actions(actions), self.slots(slots), numeric], dim=-1)
         output = inputs.new_zeros(*groups.shape, self.items.embedding_dim)

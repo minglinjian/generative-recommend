@@ -76,6 +76,7 @@ class ResidualQuantizer(nn.Module):
 
         :param z: 编码器输出的连续隐向量 [B,潜在维度]。
         """
+        # 每轮开始时，残差等于编码器输出减去已选码字之和。两者都保留原始向量维度。
         residual = z
         quantized = torch.zeros_like(z)
         indices, codebook_losses, commitment_losses = [], [], []
@@ -91,6 +92,7 @@ class ResidualQuantizer(nn.Module):
         # 只做一次 STE，避免三层分别直通造成 Encoder 梯度放大。
         straight_through = z + (quantized - z).detach()
         return QuantizerOutput(
+            # 每层为每个样本选一个编号，沿新轴堆叠得到 [样本数,码本层数]。
             straight_through, torch.stack(indices, dim=1),
             torch.stack(codebook_losses).mean(), torch.stack(commitment_losses).mean(),
         )

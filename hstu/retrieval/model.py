@@ -98,4 +98,5 @@ class HSTURetriever(nn.Module):
         :param lengths: 每条序列补齐前的有效长度 [B]。
         """
         users = self.encode_users(item_ids, actions, timestamps, lengths)
+        # 用户和商品已按行归一化，矩阵乘法一次得到 [用户数,商品数] 的余弦相似度，再按温度缩放。
         return users @ self.encode_items().T / self.config['temperature']

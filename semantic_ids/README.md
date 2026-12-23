@@ -41,3 +41,12 @@ print(item, sid, tokens, catalog.fingerprint)
 [Vocabulary](vocabulary.py) 为每个 SID 位置分配互不重叠的 token 区间。`0/1/2` 分别保留给 PAD/BOS/EOS（补齐/开始/结束标记），码字 token 从 3 开始；不同位置相同的码字数值对应不同 token。`encode()` 与 `decode()` 校验长度和各位置容量，特殊 token 不属于普通 SID 码字。
 
 [PrefixTree](prefix_tree.py) 只索引合法商品前缀及完整 Token 到商品的映射。[TIGER](../tiger/README.md) 在商品末尾预测 EOS，[OneRec](../onerec/README.md) 则保留列表上下文，插入下一个 BOS。
+
+## 代码组织
+
+```text
+semantic_ids/
+├── catalog.py       # 建立商品与消歧后语义 ID 的映射
+├── vocabulary.py    # 分配各码位的词表区间和特殊符号
+└── prefix_tree.py   # 按前缀查找合法的下一码字
+```

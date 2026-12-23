@@ -1,7 +1,6 @@
 """仅用训练集拟合中心和平衡偏置。"""
 import time
 from pathlib import Path
-from typing import Optional
 
 import torch
 from typing_extensions import Unpack
@@ -18,16 +17,17 @@ from .model import BalancedRQKMeans, ClusteringOptions
 def train(
     data_dir: FilePath,
     output_dir: FilePath,
+    *,
+    split_files: SplitFiles,
     threads: int = 1,
-    split_files: Optional[SplitFiles] = None,
     **model_config: Unpack[ClusteringOptions],
 ) -> JsonRow:
     """用已标准化的训练商品向量拟合聚类中心和偏置，保存模型与求解历史。
 
-    :param data_dir: 包含输入配置与固定切分文件的目录。
+    :param data_dir: 保存输入配置的目录。
     :param output_dir: 写入本次产物的目录，须不存在或为空。
+    :param split_files: 按切分名称指定的样本文件路径。
     :param threads: 可选，CPU 计算使用的线程数。
-    :param split_files: 可选，只读取映射中的训练文件。
     :param model_config: 覆盖量化器默认值的关键字参数，包括码本规模、迭代上限与收敛阈值。
     :return: 训练样本数、耗时及运行配置。
     """
@@ -35,8 +35,7 @@ def train(
         raise ValueError('线程数必须为正数')
     torch.set_num_threads(threads)
     model = BalancedRQKMeans(**model_config)
-    path = split_files[Split.TRAIN] if split_files else Path(data_dir) / f'{Split.TRAIN}.txt'
-    parts, stats = load_prepared_items(data_dir, split_files={Split.TRAIN: path})
+    parts, stats = load_prepared_items(data_dir, split_files={Split.TRAIN: split_files[Split.TRAIN]})
     training = parts[Split.TRAIN]['embeddings']
     start = time.perf_counter()
     output_dir = Path(output_dir)

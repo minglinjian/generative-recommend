@@ -3,7 +3,6 @@ import math
 import platform
 import time
 from pathlib import Path
-from typing import Optional
 
 import torch
 
@@ -22,6 +21,8 @@ from .model import MTGRRanker
 def train(
     data_dir: FilePath,
     output_dir: FilePath,
+    *,
+    split_files: SplitFiles,
     epochs: int = 5,
     batch_size: int = 8,
     learning_rate: float = .001,
@@ -32,15 +33,15 @@ def train(
     dropout: float = .1,
     seed: int = 42,
     threads: int = 1,
-    split_files: Optional[SplitFiles] = None,
 ) -> dict[str, object]:
     """以验证成熟标签平均 BCE 选模并保存权重。
 
     BCE 不要求每个请求有正收益，适合稀疏多目标；同时报告请求级 NDCG。
     一个 batch 的某任务无成熟标签时仅优化其他任务，全无监督则跳过。
 
-    :param data_dir: 包含输入配置与固定切分文件的目录。
+    :param data_dir: 保存输入配置的目录。
     :param output_dir: 写入本次产物的目录，须不存在或为空。
+    :param split_files: 按切分名称指定的样本文件路径。
     :param epochs: 可选，完整遍历训练集的轮数。
     :param batch_size: 可选，单批最多处理的样本数，须为正整数。
     :param learning_rate: 可选，优化器每步更新参数的学习率。
@@ -51,7 +52,6 @@ def train(
     :param dropout: 可选，训练时随机丢弃激活值的概率。
     :param seed: 可选，控制随机初始化或抽样顺序的种子。
     :param threads: 可选，CPU 计算使用的线程数。
-    :param split_files: 可选，只读取映射中列出的切分，仅使用训练和验证文件。
     :return: 本次实验的最优轮次、验证结果及运行配置。
     """
     validate_training_options(epochs, batch_size, learning_rate, seed, threads)
@@ -60,7 +60,7 @@ def train(
     started = time.perf_counter()
 
     datasets, index, inputs = load_data(
-        data_dir, max_tokens, split_files=training_files(data_dir, split_files))
+        data_dir, max_tokens, split_files=training_files(split_files))
     features = inputs['feature_state']
     baseline = inputs['baseline']
     max_history = inputs['max_history']

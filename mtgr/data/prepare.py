@@ -2,8 +2,7 @@
 import bisect
 import math
 from collections.abc import Sequence
-from pathlib import Path
-from typing import Optional, Union, cast
+from typing import Union, cast
 
 import torch
 
@@ -89,14 +88,13 @@ def validate_request_features(row: Union[WindowReference, WindowRequest]) -> Non
 
 
 def prepare(
-    source_dir: Optional[FilePath],
     output_dir: FilePath,
     window_seconds: int = DAY,
     *,
-    items: Optional[FilePath] = None,
-    requests: Optional[FilePath] = None,
-    feedback: Optional[FilePath] = None,
-    meta_file: Optional[FilePath] = None,
+    items: FilePath,
+    requests: FilePath,
+    feedback: FilePath,
+    meta_file: FilePath,
     max_history: int = DEFAULT_HISTORY,
 ) -> Manifest:
     """导入 HSTU 兼容日志；items 额外需要 category/price，按 UTC 窗口聚合。
@@ -104,21 +102,17 @@ def prepare(
     分割边界可位于窗口内部：窗口起点仍相同，但绝不跨切分聚合目标。
     静态用户统计只使用窗口起点前事件，变化中的信息由实时 Token 提供。
 
-    :param source_dir: 原始曝光日志目录，逐项提供文件路径时可省略。
     :param max_history: 每个窗口保存的静态历史上限。
     :param output_dir: 写入本次产物的目录，须不存在或为空。
     :param window_seconds: 可选，按用户聚合请求的固定时间窗口长度，单位为秒。
-    :param items: 可选，商品文件路径。
-    :param requests: 可选，记录候选商品和曝光时间的请求日志路径。
-    :param feedback: 可选，记录曝光后行为及时间的反馈日志路径。
-    :param meta_file: 可选，记录观察窗口与切分边界的清单路径。
+    :param items: 商品文件路径。
+    :param requests: 记录候选商品和曝光时间的请求日志路径。
+    :param feedback: 记录曝光后行为及时间的反馈日志路径。
+    :param meta_file: 记录观察窗口与切分边界的清单路径。
     :return: 写入准备目录的样本清单，包含切分条数和指纹。
     """
     integer(window_seconds, '聚合窗口秒数', 1)
-    log = EventLog.load(source_dir, items=items, requests=requests, feedback=feedback, meta_file=meta_file)
-    if items is None:
-        assert source_dir is not None
-        items = Path(source_dir) / 'items.txt'
+    log = EventLog.load(items=items, requests=requests, feedback=feedback, meta_file=meta_file)
     products = cast(list[Product], read_lines(items))
     validate_items(products)
     catalog = {row['item_id']: row for row in products}
@@ -159,7 +153,7 @@ def main() -> None:
     add_history_limit(parser)
     parser.add_argument('--output-dir', required=True, help='新建或空的输出目录')
     parser.add_argument('--window-seconds', type=int, default=DAY, help='聚合用户请求的窗口长度（秒）')
-    prepare(source_dir=None, **vars(parser.parse_args()))
+    prepare(**vars(parser.parse_args()))
 
 
 if __name__ == '__main__':

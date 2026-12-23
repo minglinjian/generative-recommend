@@ -33,6 +33,7 @@ def evaluate_model(
             totals += task_losses(predictions, targets, task_types) * len(features)
             for i, kind in enumerate(task_types):
                 if kind == 'binary':
+                    # 二分类输出为对数几率，零对应概率 0.5。回归任务先累计平方误差，最后统一开根。
                     measures[i] += ((predictions[:, i] >= 0) == targets[:, i].bool()).sum()
                 else:
                     measures[i] += (predictions[:, i] - targets[:, i]).square().sum()

@@ -1,6 +1,6 @@
 """读取已准备的商品向量 TXT，按切分构建张量。"""
 from collections.abc import Sequence
-from typing import Optional, cast
+from typing import cast
 
 import torch
 
@@ -30,12 +30,12 @@ def items_from_rows(rows: Sequence[ItemRow]) -> ItemTensors:
 def load_prepared_items(
     directory: FilePath,
     *,
-    split_files: Optional[SplitFiles] = None,
+    split_files: SplitFiles,
 ) -> tuple[dict[str, ItemTensors], JsonRow]:
     """量化算法共享样本协议，按切分分别构建商品张量。
 
     :param directory: 保存输入配置及关联文件的目录。
-    :param split_files: 可选，只读取映射中列出的切分，省略整个映射时读取目录中的全部切分。
+    :param split_files: 按切分名称指定的样本文件路径。
     :return: 按切分名组织的商品张量与输入配置。
     """
     from common.samples import load_inputs

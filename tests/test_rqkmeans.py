@@ -3,6 +3,7 @@ import pytest
 import torch
 
 from common.sample_checks import check_samples
+from common.samples import load_samples, save_samples, split_paths
 from rqkmeans.sinkhorn import sinkhorn
 from rqkmeans.model import BalancedRQKMeans
 from rqkmeans.data.prepare import prepare
@@ -51,9 +52,9 @@ def test_pipeline(tmp_path):
     from semantic_ids.catalog import Catalog
     source = tmp_path / 'data'
     prepare(source, n_items=100, input_dim=8)
-    data = load_prepared_items(source)[0]
+    data = load_prepared_items(source, split_files=split_paths(source))[0]
     out = tmp_path / 'fit'
-    train(source, out, codebook_size=4, num_codebooks=2, iterations=5)
+    train(source, out, split_files=split_paths(source), codebook_size=4, num_codebooks=2, iterations=5)
     model, state = load_model(out / 'model.pt')
     from common.items.dataset import load_items
     raw = load_items(source / 'items.txt')['embeddings'][data['train']['item_ids']]
@@ -66,7 +67,7 @@ def test_pipeline(tmp_path):
         export(out / 'model.pt', source / 'items.txt', tmp_path / 'export')
     (source / 'validation.txt').write_text((source / 'train.txt').read_text())
     with pytest.raises(ValueError, match='指纹'):
-        check_samples(source)
+        check_samples(source, split_files=split_paths(source))
 
 
 def test_checkpoint_reload_and_version(tmp_path):
@@ -74,7 +75,7 @@ def test_checkpoint_reload_and_version(tmp_path):
     from rqkmeans.export import load_model, encode_items
     out = tmp_path / 'fit'
     prepare(tmp_path / "data", n_items=80)
-    train(tmp_path / "data", out, codebook_size=4, iterations=3)
+    train(tmp_path / "data", out, split_files=split_paths(tmp_path / "data"), codebook_size=4, iterations=3)
     model, state = load_model(out / 'model.pt')
     items = load_items(tmp_path / 'data' / 'items.txt')
     codes = encode_items(model, items['embeddings'], state['mean'], state['std'], 1)
@@ -95,15 +96,16 @@ def test_symmetric_exact_solution():
 def test_validation_values_do_not_change_fit(tmp_path):
     from rqkmeans.train import train
     from rqkmeans.export import load_model
-    from common.samples import load_samples, save_samples
     prepare(tmp_path / 'data', n_items=80, input_dim=4)
-    train(tmp_path / 'data', tmp_path / 'a', codebook_size=4, iterations=3)
-    splits, manifest = load_samples(tmp_path / 'data', 'item_quantization')
+    train(tmp_path / 'data', tmp_path / 'a', split_files=split_paths(tmp_path / 'data'),
+          codebook_size=4, iterations=3)
+    splits, manifest = load_samples(tmp_path / 'data', 'item_quantization', split_files=split_paths(tmp_path / 'data'))
     for row in splits['validation'] + splits['test']:
         row['embedding'] = [v + 100 for v in row['embedding']]
     save_samples(tmp_path / 'changed', 'item_quantization', splits, manifest['metadata'],
-                 input_config=load_prepared_items(tmp_path / 'data')[1])
-    train(tmp_path / 'changed', tmp_path / 'b', codebook_size=4, iterations=3)
+                 input_config=load_prepared_items(tmp_path / 'data', split_files=split_paths(tmp_path / 'data'))[1])
+    train(tmp_path / 'changed', tmp_path / 'b', split_files=split_paths(tmp_path / 'changed'),
+          codebook_size=4, iterations=3)
     a, _ = load_model(tmp_path / 'a' / 'model.pt')
     b, _ = load_model(tmp_path / 'b' / 'model.pt')
     assert all(torch.equal(x, y) for x, y in zip(a.centers + a.biases, b.centers + b.biases))
@@ -121,7 +123,8 @@ def test_corrupt_checkpoint_is_rejected(tmp_path, damage):
     from rqkmeans.train import train
     from rqkmeans.export import load_model
     prepare(tmp_path / 'data', n_items=80)
-    train(tmp_path / 'data', tmp_path / 'fit', codebook_size=4, iterations=2)
+    train(tmp_path / 'data', tmp_path / 'fit', split_files=split_paths(tmp_path / 'data'),
+          codebook_size=4, iterations=2)
     path = tmp_path / 'fit' / 'model.pt'
     state = torch.load(path, weights_only=True)
     if damage == 'algorithm':

@@ -1,7 +1,6 @@
 """每条搜索路径包含完整列表上下文，商品边界由协议插入且不计分。"""
 from collections import Counter
 from collections.abc import Sequence
-from typing import Optional
 
 import torch
 
@@ -58,6 +57,7 @@ class Generator:
         # BOS 不会出现在普通码字中，最后一个 BOS 后面就是当前商品前缀。
         start = len(prefix) - len(prefix) % (self.width + 1)
         tail = prefix[start + 1:]
+        # 只有子树中的商品全部被排除时才剪枝，共用前缀的其他商品仍可生成。
         return [token for token in self.tree.children[tail]
                 if blocked[tail + (token,)] < self.counts[tail + (token,)]]
 
@@ -67,11 +67,13 @@ class Generator:
         histories: Sequence[Sequence[ItemId]],
         beam_width: int = 5,
         filter_history: bool = False,
-        contexts: Optional[Sequence[UserContext]] = None,
+        *,
+        contexts: Sequence[UserContext],
     ) -> list[list[Recommendation]]:
         """在合法 SID 前缀树上逐件生成不含重复商品的完整列表。
 
         :param histories: 一批按时间从早到晚排列的商品 ID 序列。
+        :param contexts: 与历史逐条对应的用户上下文。
         :param beam_width: 可选，每个请求在每步解码后最多保留的候选路径数。
         :param filter_history: 是否从可选商品中排除给定历史中出现过的商品。
         :return: 每条历史对应一组候选列表，按整条路径的累计对数概率降序排列。
@@ -80,7 +82,9 @@ class Generator:
         integer(beam_width, '搜索宽度', 1)
         if not histories:
             raise ValueError('历史批次不能为空')
-        source = collate_user_features(self.catalog, histories, self.model.config['max_history'], contexts)
+        if len(contexts) != len(histories):
+            raise ValueError('用户上下文与请求数量不符')
+        source = collate_user_features(self.catalog, contexts)
         excluded = [set(h) if filter_history else set() for h in histories]
         if any(len(self.catalog.item_ids) - len(group) < self.size for group in excluded):
             raise ValueError('过滤后商品不足以生成完整列表')

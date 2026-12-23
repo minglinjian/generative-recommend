@@ -1,7 +1,6 @@
 """CPU 全量 softmax 训练，以验证损失选模。"""
 import math
 from pathlib import Path
-from typing import Optional
 
 import torch
 from torch.utils.data import DataLoader
@@ -23,22 +22,23 @@ from .model import HSTURetriever, RetrievalOptions
 def train(
     data_dir: FilePath,
     output_dir: FilePath,
+    *,
+    split_files: SplitFiles,
     epochs: int = 5,
     batch_size: int = 64,
     learning_rate: float = .001,
     seed: int = 42,
-    split_files: Optional[SplitFiles] = None,
     **model_config: Unpack[RetrievalOptions],
 ) -> dict[str, object]:
     """用点击商品做全库分类，按验证交叉熵选模。
 
-    :param data_dir: 包含输入配置与固定切分文件的目录。
+    :param data_dir: 保存输入配置的目录。
     :param output_dir: 写入本次产物的目录，须不存在或为空。
+    :param split_files: 按切分名称指定的样本文件路径。
     :param epochs: 可选，完整遍历训练集的轮数。
     :param batch_size: 可选，单批最多处理的样本数，须为正整数。
     :param learning_rate: 可选，优化器每步更新参数的学习率。
     :param seed: 可选，控制随机初始化或抽样顺序的种子。
-    :param split_files: 可选，只读取映射中列出的切分，仅使用训练和验证文件。
     :param model_config: 召回编码器的维度、头数、层数、丢弃概率和温度。
     :return: 最优轮次、逐轮训练与验证记录及各切分样本数。
     """
@@ -46,7 +46,7 @@ def train(
     torch.manual_seed(seed)
     torch.set_num_threads(1)
     rows, index, inputs = load_data(
-        data_dir, split_files=training_files(data_dir, split_files))
+        data_dir, split_files=training_files(split_files))
     max_history = inputs['max_history']
     model = HSTURetriever(len(index.item_ids), max_history=max_history, **model_config)
     loaders = {s: DataLoader(r, batch_size=batch_size, shuffle=s == Split.TRAIN, collate_fn=collate)

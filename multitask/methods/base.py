@@ -17,6 +17,7 @@ def shared_gradients(losses: Tensor, parameters: Sequence[Parameter]) -> Tensor:
     :param losses: 按任务顺序排列的损失向量 [任务数]。
     :param parameters: 按梯度展平顺序排列的共享模型参数。
     """
+    # 每行对应一个任务，按相同的参数顺序展开梯度，使任务间的点积比较相同坐标。
     return torch.stack([torch.cat([g.detach().reshape(-1) for g in
                         torch.autograd.grad(loss, parameters, retain_graph=True)]) for loss in losses])
 

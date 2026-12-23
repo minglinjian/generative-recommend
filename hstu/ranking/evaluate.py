@@ -102,7 +102,7 @@ def evaluate_checkpoint(
     split: str = Split.TEST,
     batch_size: Optional[int] = None,
     *,
-    split_files: Optional[SplitFiles] = None,
+    split_files: SplitFiles,
 ) -> dict[str, JsonRow]:
     """重载固定模型并评估原数据的 validation 或 test 切分，返回模型/基线指标。
 
@@ -112,14 +112,13 @@ def evaluate_checkpoint(
     :param data_dir: 包含样本清单与固定切分文件的目录。
     :param split: 可选，要读取的固定切分名称。
     :param batch_size: 可选，单批最多处理的样本数，须为正整数。
-    :param split_files: 可选，只读取映射中列出的切分，省略整个映射时读取目录中的全部切分。
+    :param split_files: 按切分名称指定的样本文件路径。
     """
     if split not in (Split.VALIDATION, Split.TEST):
         raise ValueError('独立评估仅支持 validation 或 test')
     model, state = load_ranker(checkpoint)
     batch_size = state['training_config']['batch_size'] if batch_size is None else batch_size
-    files = split_files or {split: Path(data_dir) / f'{split}.txt'}
-    datasets, index, _ = load_data(data_dir, split_files=files)
+    datasets, index, _ = load_data(data_dir, split_files={split: split_files[split]})
     if index.item_ids != state['item_ids']:
         raise ValueError('评估商品索引与模型不一致')
     return evaluate_model(model, datasets[split], index, state['baseline'], state['training_config']['weights'], batch_size)

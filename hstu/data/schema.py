@@ -46,10 +46,6 @@ class ClickReference(HistoryReference):
     target: ItemId
 
 
-class ClickExample(ClickReference):
-    history: list[Event]
-
-
 class SimulationMetadata(TypedDict, total=False):
     generator: dict[str, int]
 

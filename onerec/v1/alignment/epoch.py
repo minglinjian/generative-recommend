@@ -9,7 +9,7 @@ from torch.utils.data import DataLoader
 from onerec.v1.model import OneRecV1
 from onerec.training.supervised import MAX_GRAD_NORM, ntp_loss
 
-from .losses import dpo
+from onerec.training.losses import dpo
 
 T = TypeVar('T')
 

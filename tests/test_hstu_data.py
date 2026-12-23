@@ -3,6 +3,8 @@ import json
 
 import pytest
 
+from common.samples import split_paths
+from hstu.data.cli import event_paths
 from hstu.data.events import EventLog, ItemIndex
 from common.json_io import write_lines
 from hstu.inputs import collate_examples
@@ -26,7 +28,7 @@ def write_fixture(path):
 
 
 def test_temporal_labels_and_observation_boundaries(tmp_path):
-    log = EventLog.load(write_fixture(tmp_path))
+    log = EventLog.load(**event_paths(write_fixture(tmp_path)))
     rows = log.examples('train', 20)
     assert len(rows) == 3
     assert rows[0]['labels'] == [[1, 0, 0], [0, 0, 0]]  # 窗口外购买不是正例
@@ -41,22 +43,22 @@ def test_temporal_labels_and_observation_boundaries(tmp_path):
 
 def test_future_feedback_cannot_change_training_features(tmp_path):
     write_fixture(tmp_path)
-    before = EventLog.load(tmp_path).examples('train', 20)
+    before = EventLog.load(**event_paths(tmp_path)).examples('train', 20)
     with (tmp_path / 'feedback.txt').open('a') as stream:
         stream.write(json.dumps(dict(request_id=2, item_id=90, action='purchase', timestamp=75)) + '\n')
-    after = EventLog.load(tmp_path).examples('train', 20)
+    after = EventLog.load(**event_paths(tmp_path)).examples('train', 20)
     assert before == after
 
 
 def test_empty_history_sparse_ids_and_padding(tmp_path):
-    log = EventLog.load(write_fixture(tmp_path))
+    log = EventLog.load(**event_paths(write_fixture(tmp_path)))
     assert log.index.encode(10) == 1
     assert log.index.encode(90) == 2
     assert log.index.fingerprint == ItemIndex([90, 10]).fingerprint
     from hstu.ranking.data.prepare import prepare
     from hstu.ranking.data.dataset import load_data
-    prepare(tmp_path, tmp_path / 'prepared', max_history=3)
-    dataset = load_data(tmp_path / 'prepared')[0]['train']
+    prepare(tmp_path / 'prepared', **event_paths(tmp_path), max_history=3)
+    dataset = load_data(tmp_path / 'prepared', split_files=split_paths(tmp_path / 'prepared'))[0]['train']
     batch = collate_examples([dataset[0], dataset[2]])
     assert batch['lengths'].tolist() == [2, 4]  # 起始 token + 候选；三条历史 + 候选
     assert batch['item_ids'][0].tolist() == [0, 1, 0, 0]
@@ -83,7 +85,7 @@ def test_invalid_logs_are_rejected(tmp_path, change):
     with (tmp_path / filename).open('a') as stream:
         stream.write(json.dumps(row) + '\n')
     with pytest.raises(ValueError):
-        EventLog.load(tmp_path)
+        EventLog.load(**event_paths(tmp_path))
 
 
 def test_synthetic_reproducible_and_delayed(tmp_path):
@@ -92,7 +94,7 @@ def test_synthetic_reproducible_and_delayed(tmp_path):
         generate(path, n_users=3, n_items=12, days=60, candidates=3, seed=9)
     for filename in ['items.txt', 'requests.txt', 'feedback.txt', 'meta.txt']:
         assert (paths[0] / filename).read_bytes() == (paths[1] / filename).read_bytes()
-    log = EventLog.load(paths[0])
+    log = EventLog.load(**event_paths(paths[0]))
     assert all(log.examples(split, 10) for split in ('train', 'validation', 'test'))
     assert {event['action'] for event in log.feedback} == {'click', 'favorite', 'purchase'}
     requests = {r['request_id']: r for r in log.requests}
