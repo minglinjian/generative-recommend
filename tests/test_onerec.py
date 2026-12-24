@@ -5,12 +5,13 @@ import pytest
 import torch
 
 from common.samples import Split
-from onerec.training.losses import dpo
+from onerec.training.losses import dpo, ntp_loss
 from onerec.features.batching import batch
 from onerec.data.sessions import WEIGHTS, build_samples
 from onerec.modules.generation import Generator
 from onerec.eval.metrics import metrics
 from onerec.v1.model import OneRecV1
+from onerec.v2.model import OneRecV2
 from onerec.modules.moe import SparseMoE
 from semantic_ids.vocabulary import Vocabulary
 
@@ -58,16 +59,34 @@ def test_beam_score_matches_teacher_forcing(request_data, history_requests, expe
         generator.recommend([last['history']], contexts=[last['context']], filter_history=True)
 
 
-def test_causal_mask_and_history_padding(request_data, history_requests):
+@pytest.mark.parametrize('model_type', [OneRecV1, OneRecV2])
+def test_causal_mask_and_history_padding(model_type, request_data, history_requests):
     catalog, windows, _, _ = request_data
-    model = OneRecV1(catalog.vocabulary.size, len(catalog.sizes), 2, windows=windows).eval()
+    model = model_type(vocab_size=catalog.vocabulary.size, sid_length=len(catalog.sizes),
+                       session_size=2, windows=windows).eval()
     rows = [dict(**history_requests[0], target=[20, 30]), dict(**history_requests[1], target=[20, 40])]
     source, inputs, _ = batch(catalog, rows)
     first = model(source, inputs)
+    # 搜索复用一次编码，逐步解码应与训练时整段前向计算一致。
+    memory, padding = model.encode(source)
+    for end in range(1, inputs.size(1) + 1):
+        logits = model.decode(inputs[:, :end], memory, padding)
+        torch.testing.assert_close(logits[:, -1], first[:, end - 1])
     inputs[0, -1] = inputs[1, -1]
     torch.testing.assert_close(model(source, inputs)[0, :-1], first[0, :-1])
     single, _, _ = batch(catalog, rows[:1])
     torch.testing.assert_close(model(single, inputs[:1])[0, :-1], first[0, :-1])
+
+
+def test_ntp_loss_excludes_item_boundaries(request_data, history_requests):
+    catalog, windows, _, _ = request_data
+    model = OneRecV1(catalog.vocabulary.size, len(catalog.sizes), 2, windows=windows).eval()
+    rows = [dict(**history_requests[0], target=[20, 30]), dict(**history_requests[1], target=[20, 40])]
+    source, inputs, targets = batch(catalog, rows)
+    logits = model(source, inputs)
+    expected = torch.nn.functional.cross_entropy(logits.transpose(1, 2), targets, ignore_index=Vocabulary.pad)
+    actual = ntp_loss(model.log_probability(source, inputs, targets), targets)
+    torch.testing.assert_close(actual, expected)
 
 
 def test_sparse_routing_and_gradients():

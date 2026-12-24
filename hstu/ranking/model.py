@@ -10,7 +10,7 @@ from torch import Tensor, nn
 
 from common.validation import integer
 from hstu.backbone import HSTUBlock
-from hstu.data.events import ACTIONS
+from common.ranking import ACTIONS
 from hstu.data.schema import EventBatch
 from hstu.inputs import ACTION_VOCAB_SIZE, PAD
 

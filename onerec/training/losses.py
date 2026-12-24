@@ -1,7 +1,14 @@
-"""列表偏好与逐视频策略对齐损失。"""
+"""逐码位预测、列表偏好与逐视频策略对齐损失。"""
 import torch
 from torch import Tensor
 from torch.nn import functional as F
+
+from semantic_ids.vocabulary import Vocabulary
+
+
+def ntp_loss(log_probability: Tensor, targets: Tensor) -> Tensor:
+    """将每条列表的对数概率求和，按有效 SID 码位数取负平均，排除商品分隔位。"""
+    return -log_probability.sum() / targets.ne(Vocabulary.pad).sum()
 
 
 def dpo(

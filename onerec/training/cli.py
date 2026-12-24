@@ -108,3 +108,15 @@ def training_parser(description: str, *, offline: bool = True,
     parser.add_argument('--seed', type=int, default=DEFAULT_SEED, help='模型初始化及训练样本打乱的随机种子')
     add_threads(parser)
     return parser
+
+
+def supervised_parser(description: str) -> ArgumentParser:
+    parser = training_parser(description)
+    add_model_dimensions(parser)
+    parser.add_argument('--experts', type=int, default=0, help='专家数量，设为 0 时使用 Dense 网络')
+    parser.add_argument('--top-k', type=int, default=1, help='MoE 每个位置激活的专家数')
+    parser.add_argument('--nhead', type=int, default=2, help='多头注意力的头数')
+    parser.add_argument('--num-layers', type=int, default=1, help='网络层数')
+    parser.add_argument('--dim-feedforward', type=int, default=64, help='前馈网络中间层维度')
+    parser.add_argument('--dropout', type=float, default=0.1, help='训练时随机丢弃的概率')
+    return parser

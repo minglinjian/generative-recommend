@@ -25,7 +25,7 @@ flowchart LR
 - **因果自注意力**读取当前路径上已经出现的编码。预测 E 时看得到 D，看不到后面的 F。即使训练时整行输入同时送进模型，因果掩码也会挡住未来位置。
 - **交叉注意力**让当前解码位置查询 A、B、C 的历史表示。不同位置可以关注不同的历史视频。
 
-[共享 Transformer](../../generation/transformer.py) 实现这两种注意力和掩码。[公共基类](../modules/base.py) 根据列表长度设置目标位置容量，并负责整份列表的对数概率计算。
+[V1 模型](model.py) 组装标准编码器和解码器，[共享解码函数](../../generation/transformer.py) 设置因果掩码和补齐掩码。[公共基类](../modules/base.py) 根据列表长度设置目标位置容量，并负责整份列表的对数概率计算。
 
 ### MoE 改变了哪里？
 
@@ -35,7 +35,7 @@ flowchart LR
 
 如果路由持续集中在少数专家上，其他专家很少获得训练机会。因此监督训练还加入负载均衡损失。日志中的 `usage` 表示各专家分到的计算次数占比，和单次路由的门值含义不同。
 
-源码可从[专家分派](../modules/moe.py)读到[监督损失与统计](../training/supervised.py)。
+源码可从[专家分派](../modules/moe.py)读到[监督损失](../training/losses.py)和[训练统计](../training/metrics.py)。
 
 ## 偏好学习
 
@@ -82,7 +82,7 @@ $$
 \mathcal L = \mathcal L_{\mathrm{NTP}} + \lambda \mathcal L_{\mathrm{DPO}}
 $$
 
-NTP 与监督训练[共用交叉熵计算](../training/supervised.py)，对高奖励会话中所有有效 SID 码位取平均，包括列表中被跳过的视频。DPO 在同一历史的优选和对照列表上计算，再对偏好对取平均。两个批次独立采样，同一条请求可以只参与其中一项。
+NTP 与监督训练[共用交叉熵计算](../training/losses.py)，对高奖励会话中所有有效 SID 码位取平均，包括列表中被跳过的视频。DPO 在同一历史的优选和对照列表上计算，再对偏好对取平均。两个批次独立采样，同一条请求可以只参与其中一项。
 
 $\beta$ 缩放 DPO 内部的对数概率差，$\lambda$ 对应 `--dpo-weight`，控制整项 DPO 损失的权重。
 

@@ -8,7 +8,7 @@ from torch.nn import functional as F
 from hstu.audit import audit_batch
 from hstu.backbone import HSTUBlock
 from hstu.ranking.model import HSTURanker
-from hstu.ranking.losses import masked_loss
+from common.ranking.losses import masked_loss
 
 
 def test_single_layer_matches_hand_computed_silu_gating():

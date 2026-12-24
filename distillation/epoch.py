@@ -1,4 +1,4 @@
-"""DIN 基线与知识蒸馏共享候选提取和学生参数更新。"""
+"""按窗口对齐师生候选并更新学生参数。"""
 from typing import Optional, TypedDict
 
 import torch
@@ -8,7 +8,7 @@ from torch.utils.data import DataLoader
 
 from common.schema import model_inputs
 from din.model import DINRanker
-from hstu.ranking.losses import masked_loss
+from common.ranking.losses import masked_loss
 from mtgr.data.dataset import MODEL_INPUTS
 from mtgr.model import MTGRRanker
 from mtgr.schema import TokenGroup
@@ -34,7 +34,7 @@ def train_epoch(
     model: DINRanker,
     loader: DataLoader,
     optimizer: Optimizer,
-    teacher: Optional[MTGRRanker],
+    teacher: MTGRRanker,
     projector: Optional[Module],
     config: DistillationConfig,
 ) -> EpochMetrics:
@@ -43,7 +43,7 @@ def train_epoch(
     :param model: 本轮接受梯度更新的学生排序器。
     :param loader: 提供同一批用户窗口，供教师和学生按位置对齐候选。
     :param optimizer: 管理本轮可训练参数的优化器，按批更新。
-    :param teacher: 已冻结的教师排序器，纯监督训练时为空。
+    :param teacher: 已冻结的教师排序器。
     :param projector: 特征蒸馏时将学生表示映射到教师维度的可训练层。
     :param config: 蒸馏方式、特征度量、温度与蒸馏权重。
     :return: 各损失的批均值、更新次数、跳过批数和单候选请求数。
@@ -65,7 +65,7 @@ def train_epoch(
         mask, labels = batch['mask'][selected], batch['labels'][selected]
         has_labels = bool(mask.any())
         # 即使梯度为零，AdamW 的动量和权重衰减也可能改变参数。
-        if not has_labels and (teacher is None or weight == 0):
+        if not has_labels and weight == 0:
             skipped += 1
             continue
         optimizer.zero_grad(set_to_none=True)
@@ -76,27 +76,25 @@ def train_epoch(
         if has_labels:
             bce = masked_loss(logits, labels, mask)
 
-        distillation = logits.sum() * 0
-        if teacher is not None:
-            with torch.no_grad():
-                teacher_hidden = teacher.representations(**inputs)[selected]
-                teacher_logits = teacher.head(teacher_hidden)
-            if method == 'logit':
-                distillation = logit_loss(logits, teacher_logits, temperature)
-            elif method == 'feature':
-                if projector is None:
-                    raise ValueError('特征蒸馏需要投影层')
-                projected = projector(hidden)
-                distillation = feature_loss(projected, teacher_hidden, feature_metric)
-            else:
-                # 同一窗口可能有多个请求，排序关系只在各自的候选集合内成立。
-                request_ids = batch['request_ids'][selected]
-                distillation, count = relation_loss(logits, teacher_logits, request_ids, temperature)
-                singletons += count
-                # 每个单候选请求恰占一行，全部为单候选时没有可比较的排序关系。
-                if not has_labels and count == request_ids.numel():
-                    skipped += 1
-                    continue
+        with torch.no_grad():
+            teacher_hidden = teacher.representations(**inputs)[selected]
+            teacher_logits = teacher.head(teacher_hidden)
+        if method == 'logit':
+            distillation = logit_loss(logits, teacher_logits, temperature)
+        elif method == 'feature':
+            if projector is None:
+                raise ValueError('特征蒸馏需要投影层')
+            projected = projector(hidden)
+            distillation = feature_loss(projected, teacher_hidden, feature_metric)
+        else:
+            # 同一窗口可能有多个请求，排序关系只在各自的候选集合内成立。
+            request_ids = batch['request_ids'][selected]
+            distillation, count = relation_loss(logits, teacher_logits, request_ids, temperature)
+            singletons += count
+            # 每个单候选请求恰占一行，全部为单候选时没有可比较的排序关系。
+            if not has_labels and count == request_ids.numel():
+                skipped += 1
+                continue
         loss = bce + weight * distillation
         if not torch.isfinite(loss):
             raise ValueError('训练损失出现非有限值')

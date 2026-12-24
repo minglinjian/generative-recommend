@@ -27,6 +27,9 @@ mtgr/
 ├── model.py           # 组装三目标精排模型
 ├── train.py           # 启动精排训练
 ├── epoch.py           # 按用户窗口更新模型
+├── metrics.py         # 窗口候选评估与基线对照
+├── inference.py       # 单请求窗口构造与候选打分
 ├── evaluate.py        # 评估已成熟的曝光标签
+├── checkpoint.py      # 校验权重并恢复模型
 └── export.py          # 加载权重并为单次请求打分
 ```

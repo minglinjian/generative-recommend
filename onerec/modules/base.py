@@ -1,11 +1,11 @@
 """固定长度的会话生成模型。"""
-from abc import abstractmethod
+from abc import ABC, abstractmethod
 from typing import Optional
 
-from torch import Tensor
+from torch import Tensor, nn
 from typing_extensions import NotRequired
 
-from generation.transformer import SIDTransformer, TransformerConfig
+from generation.transformer import TransformerConfig, transformer_config
 from semantic_ids.vocabulary import Vocabulary
 
 from onerec.data.schema import FeatureBatch, FeatureConfig
@@ -22,7 +22,7 @@ class OneRecConfig(TransformerConfig):
     bias_step: NotRequired[float]
 
 
-class OneRecBase(SIDTransformer[FeatureBatch]):
+class OneRecBase(nn.Module, ABC):
     architecture: str
     config: OneRecConfig
 
@@ -59,25 +59,39 @@ class OneRecBase(SIDTransformer[FeatureBatch]):
         """
         if session_size < 1 or experts < 0:
             raise ValueError('会话长度必须为正，专家数不能为负')
-        super().__init__(vocab_size, sid_length, max_history, d_model, nhead, num_layers,
-                         dim_feedforward, dropout, target_length=session_size * (sid_length + 1) - 1)
-        self.config['session_size'] = session_size
-        self.config['experts'] = experts
-        self.config['top_k'] = top_k
-        self.config['user_ids'] = user_ids
-        self.config['windows'] = windows
+        super().__init__()
+        config = transformer_config(vocab_size, sid_length, max_history, d_model, nhead,
+                                    num_layers, dim_feedforward, dropout)
+        self.config = OneRecConfig(**config, session_size=session_size, experts=experts,
+                                   top_k=top_k, user_ids=user_ids, windows=windows)
+        # 相邻商品之间插入边界标记，最后一件商品后无需分隔。
+        target_length = session_size * (sid_length + 1) - 1
+        self.embedding = nn.Embedding(vocab_size, d_model, padding_idx=Vocabulary.pad)
+        self.target_positions = nn.Embedding(target_length, d_model)
+        self.dropout = nn.Dropout(dropout)
+        self.output = nn.Linear(d_model, vocab_size)
         self.user_encoder = UserEncoder(d_model, sid_length, windows, user_ids)
-        if experts:
-            self._configure_experts(d_model, dim_feedforward, experts, top_k, dropout)
 
     def context(self, source: FeatureBatch) -> tuple[Tensor, Tensor]:
         tokens, padding = self.user_encoder(source, self.embedding)
         return self.dropout(tokens), padding
 
     @abstractmethod
-    def _configure_experts(self, d_model: int, dim_feedforward: int, experts: int,
-                           top_k: int, dropout: float) -> None:
-        """为各版本的解码层安装专家网络。"""
+    def encode(self, source: FeatureBatch) -> tuple[Tensor, Tensor]:
+        """返回可在多步生成中复用的历史表示和补齐掩码。"""
+
+    @abstractmethod
+    def decode(self, decoder_input: Tensor, memory: Tensor, source_padding: Tensor) -> Tensor:
+        """根据历史表示和右移的会话前缀预测词表分数。"""
+
+    def forward(self, source: FeatureBatch, decoder_input: Tensor) -> Tensor:
+        """根据历史和右移目标 [B,T]，输出词表分数 [B,T,V]。
+
+        :param source: 任务定义的历史输入。
+        :param decoder_input: 右移后的解码 token [B,T]，每行从起始标记开始。
+        """
+        memory, padding = self.encode(source)
+        return self.decode(decoder_input, memory, padding)
 
     def balance_experts(self) -> None:
         """优化后按需调整路由，默认无需额外更新。"""

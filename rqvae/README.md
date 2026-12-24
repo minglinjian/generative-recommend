@@ -21,5 +21,6 @@ rqvae/
 ├── train.py         # 训练量化自编码器
 ├── evaluate.py      # 评估重构和量化效果
 ├── metrics.py       # 统计语义 ID 的使用情况
+├── checkpoint.py    # 校验权重并恢复模型
 └── export.py        # 导出商品语义 ID
 ```

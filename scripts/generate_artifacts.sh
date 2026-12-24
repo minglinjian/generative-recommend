@@ -84,7 +84,8 @@ python3 -m onerec.v2.alignment.train --checkpoint "$one/v2/sft/best.pt" \
   --simulation-dir "$data" \
   --catalog "$data/catalog.json" \
   --output-dir "$one/v2/alignment"
-for variant in v1/dense v1/moe v1/alignment v2/sft v2/alignment; do
+variants=(v1/dense v1/moe v1/alignment v2/sft v2/alignment)
+for variant in "${variants[@]}"; do
   python3 -m onerec.eval.evaluate \
     --test-file "$data/test.txt" \
     --catalog "$data/catalog.json" \
@@ -160,7 +161,7 @@ python3 -m mtgr.train \
   --train-file artifacts/mtgr/data/train.txt \
   --validation-file artifacts/mtgr/data/validation.txt \
   --output-dir artifacts/mtgr/teacher --epochs 3
-# 在各轮 history.jsonl 中对照 steps 和 skipped_batches，后者不参与优化器更新。
+# DIN 基线按任务累计成熟标签数量和训练损失，蒸馏另记录教师损失。
 python3 -m din.train \
   --train-file artifacts/mtgr/data/train.txt \
   --validation-file artifacts/mtgr/data/validation.txt \
@@ -190,14 +191,29 @@ for method in baseline logit mse cosine relation; do
   python3 -m din.export --checkpoint "artifacts/din/$method/best.pt" --request examples/mtgr/request.txt > "artifacts/din/$method/output/scores.json"
 done
 # 对照单商品和整组推荐的字段定义，检查实际导出结果。
-python3 - <<'CHECK'
+python3 - "${variants[@]}" <<'CHECK'
+import sys
 import json
 from pathlib import Path
 
 from common.json_io import read_lines
 from common.runtime import load_checkpoint
+from common.ranking import ACTIONS
 from onerec.data.schema import Recommendation
+from onerec.training.metrics import EpochMetrics
 from tiger.data.schema import Prediction
+
+history = read_lines(Path('artifacts/din/baseline/history.jsonl'))
+if not history or any(not (len(row['training_loss']) == len(row['valid_counts']) == len(ACTIONS))
+                      for row in history):
+    raise ValueError('DIN 基线缺少训练记录或任务损失与成熟标签计数未对齐')
+
+for variant in ('v1/dense', 'v1/moe', 'v2/sft'):
+    history = Path('artifacts/onerec') / variant / 'history.jsonl'
+    records = read_lines(history)
+    if not records or any(set(row[phase]) != EpochMetrics.__required_keys__
+                          for row in records for phase in ('training', 'validation')):
+        raise ValueError(f'{history} 缺少训练记录或指标字段不符合定义')
 
 expected, = read_lines(Path('artifacts/mtgr/data/config.txt'))
 for root in ('mtgr', 'din'):
@@ -207,7 +223,7 @@ for root in ('mtgr', 'din'):
 
 for path, schema in [
     (Path('artifacts/tiger/output/recommendations.json'), Prediction),
-    *((path, Recommendation) for path in Path('artifacts/onerec').glob('*/*/recommendations.json')),
+    *((Path('artifacts/onerec') / variant / 'recommendations.json', Recommendation) for variant in sys.argv[1:]),
 ]:
     result = json.loads(path.read_text(encoding='utf-8'))
     if schema is Recommendation and not result['history']:

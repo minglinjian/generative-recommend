@@ -4,7 +4,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Optional
 
-import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
@@ -13,11 +12,11 @@ from common.runtime import evaluation_mode
 from common.samples import Split
 from common.schema import FilePath, ItemId, JsonRow, SplitFiles, model_inputs
 from common.validation import integer
-from hstu.data.events import ACTIONS, ItemIndex
-from hstu.ranking.metrics import multitask_metrics
+from hstu.data.events import ItemIndex
+from common.ranking.metrics import multitask_metrics
 
 from .data.dataset import RankingDataset, collate_examples, load_data
-from .export import load_ranker
+from .checkpoint import load_ranker
 from .model import MODEL_INPUTS, HSTURanker
 
 
@@ -47,28 +46,6 @@ def collect_predictions(
             request_ids.extend(batch['request_ids'])
             item_ids.extend(batch['item_ids_external'])
     return probabilities, labels, masks, request_ids, item_ids
-
-
-def fit_baseline(dataset: RankingDataset, index: ItemIndex, strength: float = 10.) -> list[list[float]]:
-    """用训练集成熟标签估计每个 Item 的三目标反馈率，返回 [Item 数,3] 概率列表。
-
-    行顺序与 index.item_ids 一致；调用方只能传训练集，不能用验证/测试拟合。
-    全局率用 Laplace 平滑，Item 率再按 strength 个先验样本向全局率收缩，
-    使曝光少或没有成熟标签的 Item 仍有稳定预测。
-
-    :param dataset: 仅限训练切分的数据集，避免将留出数据用于统计。
-    :param index: 将外部商品 ID 映射到模型内部索引的商品表。
-    :param strength: 可选，向全局发生率收缩的先验强度，越大越依赖全局统计。
-    """
-    positive = np.zeros((len(index.item_ids), len(ACTIONS)))
-    counts = np.zeros_like(positive)
-    for row in dataset.rows:
-        slot = index.encode(row['item_id']) - 1
-        mask = np.asarray(row['mask'])
-        positive[slot] += np.asarray(row['labels']) * mask
-        counts[slot] += mask
-    global_rate = (positive.sum(0) + 1) / (counts.sum(0) + 2)
-    return ((positive + strength * global_rate) / (counts + strength)).tolist()
 
 
 def evaluate_model(

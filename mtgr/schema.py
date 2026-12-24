@@ -5,7 +5,8 @@ from typing import NamedTuple, TypedDict
 
 from torch import Tensor
 
-from hstu.data.events import ACTION_IDS, ACTIONS
+from common.ranking import ACTIONS
+from hstu.data.events import ACTION_IDS
 from hstu.data.schema import Event, Exposure, Item, RankingReference
 
 

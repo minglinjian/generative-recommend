@@ -1,4 +1,4 @@
-"""推荐列表指标，训练统计见 training/supervised.py。"""
+"""推荐列表指标，训练统计见 training/metrics.py。"""
 import math
 from collections.abc import Mapping, Sequence
 from statistics import mean

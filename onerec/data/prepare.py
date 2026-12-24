@@ -13,7 +13,7 @@ from common.samples import Split, save_samples
 from common.sequences import DEFAULT_HISTORY, STORAGE, add_history_limit
 from common.validation import integer
 from semantic_ids.catalog import Catalog
-from tiger.data.prepare import encode_target
+from tiger.data.dataset import encode_target
 from tiger.data.schema import TargetExample
 
 from .dataset import build_sample, decoder_batch, encode_lists

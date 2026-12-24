@@ -10,11 +10,11 @@ from common.cli import MTGR, add_sample_files, parser_for, training_options
 from common.runtime import reserve_output_dir
 from common.samples import Split, training_files
 from common.schema import FilePath, SplitFiles
-from common.training import TrainingOutput, training_loader, validate_training_options
+from common.training import TrainingOutput, setup_training, training_loader
 
 from .data.dataset import collate_windows, load_data
 from .epoch import train_epoch
-from .evaluate import evaluate_model
+from .metrics import evaluate_model
 from .model import MTGRRanker
 
 
@@ -54,9 +54,7 @@ def train(
     :param threads: 可选，CPU 计算使用的线程数。
     :return: 本次实验的最优轮次、验证结果及运行配置。
     """
-    validate_training_options(epochs, batch_size, learning_rate, seed, threads)
-    torch.set_num_threads(threads)
-    torch.manual_seed(seed)
+    setup_training(epochs, batch_size, learning_rate, seed, threads)
     started = time.perf_counter()
 
     datasets, index, inputs = load_data(

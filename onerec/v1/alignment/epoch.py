@@ -6,10 +6,9 @@ import torch
 from torch.optim import Optimizer
 from torch.utils.data import DataLoader
 
+from onerec.training.config import MAX_GRAD_NORM
+from onerec.training.losses import dpo, ntp_loss
 from onerec.v1.model import OneRecV1
-from onerec.training.supervised import MAX_GRAD_NORM, ntp_loss
-
-from onerec.training.losses import dpo
 
 T = TypeVar('T')
 
@@ -53,7 +52,8 @@ def align_epoch(
     sessions = repeated_batches(ntp_loader)
     for _ in range(steps):
         positive, negative = next(pairs)
-        ntp = ntp_loss(model, *next(sessions))
+        source, inputs, targets = next(sessions)
+        ntp = ntp_loss(model.log_probability(source, inputs, targets), targets)
         with torch.no_grad():
             ref_pos = reference.log_probability(*positive)
             ref_neg = reference.log_probability(*negative)

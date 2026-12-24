@@ -1,5 +1,7 @@
 """曝光排序准备：固定请求归属与成熟标签，每个候选一条样本。"""
 
+import numpy as np
+
 from common.cli import HSTU_EVENTS, parser_for
 from common.samples import Split, save_samples
 from common.schema import FilePath, Manifest
@@ -7,10 +9,32 @@ from common.sequences import DEFAULT_HISTORY, STORAGE, add_history_limit, slice_
 from hstu.data import RANKING_TASK
 from hstu.data.checks import validate_references
 from hstu.data.cli import add_event_files
-from hstu.data.events import EventLog
+from common.ranking import ACTIONS
+from hstu.data.events import EventLog, ItemIndex
 from hstu.inputs import encode_candidate
-from hstu.ranking.evaluate import fit_baseline
 from .dataset import RankingDataset
+
+
+def fit_baseline(dataset: RankingDataset, index: ItemIndex, strength: float = 10.) -> list[list[float]]:
+    """用训练集成熟标签估计每个 Item 的三目标反馈率，返回 [Item 数,3] 概率列表。
+
+    行顺序与 index.item_ids 一致；调用方只能传训练集，不能用验证/测试拟合。
+    全局率用 Laplace 平滑，Item 率再按 strength 个先验样本向全局率收缩，
+    使曝光少或没有成熟标签的 Item 仍有稳定预测。
+
+    :param dataset: 仅限训练切分的数据集，避免将留出数据用于统计。
+    :param index: 将外部商品 ID 映射到模型内部索引的商品表。
+    :param strength: 可选，向全局发生率收缩的先验强度，越大越依赖全局统计。
+    """
+    positive = np.zeros((len(index.item_ids), len(ACTIONS)))
+    counts = np.zeros_like(positive)
+    for row in dataset.rows:
+        slot = index.encode(row['item_id']) - 1
+        mask = np.asarray(row['mask'])
+        positive[slot] += np.asarray(row['labels']) * mask
+        counts[slot] += mask
+    global_rate = (positive.sum(0) + 1) / (counts.sum(0) + 2)
+    return ((positive + strength * global_rate) / (counts + strength)).tolist()
 
 
 def prepare(

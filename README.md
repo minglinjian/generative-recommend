@@ -92,6 +92,6 @@ bash scripts/generate_artifacts.sh
 
 ## 阅读源码与扩展
 
-从模块 README 的「代码组织」定位文件。要跟踪一个批次，可沿 [OneRec 样本与训练流程](onerec/guide.md#从哪里读训练代码) 阅读，或从 [MTGR 窗口组批](mtgr/data/dataset.py) 跟到[单轮训练](mtgr/epoch.py)和[成熟标签损失](hstu/ranking/losses.py)。
+从模块 README 的「代码组织」定位文件。要跟踪一个批次，可沿 [OneRec 样本与训练流程](onerec/guide.md#从哪里读训练代码) 阅读，或从 [MTGR 窗口组批](mtgr/data/dataset.py) 跟到[单轮训练](mtgr/epoch.py)和[成熟标签损失](common/ranking/losses.py)。
 
 开发时运行 `python3 -m mypy` 和 `python3 -m pytest -q`。数据协议、模型和示例产物的同步要求见[开发规范](AGENTS.md)。

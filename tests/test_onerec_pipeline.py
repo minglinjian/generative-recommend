@@ -12,7 +12,7 @@ from onerec.data.dataset import encode_lists, load_sessions
 from onerec.data.prepare import DEFAULT_MIN_REWARD, prepare
 from onerec.training.checkpoint import POLICY, REWARD, VERSION, restore
 from onerec.training.cli import DATA, training_parser
-from onerec.training.supervised import validate
+from onerec.training.metrics import validate
 from onerec.modules.generation import Generator
 from onerec.v1 import train
 from onerec.v1.alignment import train as align

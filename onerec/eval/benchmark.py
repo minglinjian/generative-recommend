@@ -9,7 +9,7 @@ import torch
 from common.json_io import read_lines
 from common.runtime import load_checkpoint, reserve_output_dir, write_json
 from semantic_ids.catalog import Catalog
-from common.training import training_loader
+from common.training import setup_training, training_loader
 from common.validation import integer
 from generation.transformer import TransformerConfig
 from onerec.data.dataset import batches, load_sessions
@@ -33,7 +33,6 @@ from onerec.training.cli import (
 )
 from .evaluate import EvaluationData, evaluate, load_evaluation_data
 from onerec.training.checkpoint import restore
-from onerec.training.supervised import setup_training
 from .metrics import metrics
 
 
@@ -103,7 +102,7 @@ def main() -> None:
     parser.add_argument('--gbpo', type=Path, help='可选的 V2 对齐权重')
     args = parser.parse_args()
     variants = [name for name in ('dense', 'moe', 'alignment', 'v2', 'gbpo') if getattr(args, name)]
-    setup_training(args)
+    setup_training(args.epochs, args.batch_size, args.learning_rate, args.seed, args.threads)
     data = load_evaluation_data(Catalog.load(args.catalog), args.test_file, args.items)
     integer(args.beam_width, '对照搜索宽度', len(data.rows[0]['target']))
     with reserve_output_dir(args.output_dir):

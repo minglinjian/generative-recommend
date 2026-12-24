@@ -16,7 +16,7 @@ def tiny_model(catalog):
 
 
 def encoded_dataset(examples, catalog, max_history=20):
-    from tiger.data.prepare import encode_target
+    from tiger.data.dataset import encode_target
     return SequenceDataset([encode_target(catalog, history, item, max_history) for history, item in examples])
 
 
@@ -28,6 +28,10 @@ def test_causal_and_source_padding_invariance():
     changed[:, -1] = 3
     with torch.no_grad():
         original = model(source, decoder)
+        memory, padding = model.encode(source)
+        for end in range(1, decoder.size(1) + 1):
+            logits = model.decode(decoder[:, :end], memory, padding)
+            torch.testing.assert_close(logits[:, -1], original[:, end - 1])
         assert torch.allclose(original[:, :-1], model(source, changed)[:, :-1], atol=1e-6)
         padded = torch.cat([source, torch.zeros((1, 2), dtype=torch.long)], 1)
         assert torch.allclose(original, model(padded, decoder), atol=1e-6)

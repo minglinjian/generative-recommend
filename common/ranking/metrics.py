@@ -7,7 +7,7 @@ from typing import Optional
 import numpy as np
 
 from common.schema import ItemId, JsonRow
-from hstu.data.events import ACTIONS
+from common.ranking import ACTIONS
 
 
 def validate_weights(weights: Sequence[float]) -> np.ndarray:

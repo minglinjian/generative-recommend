@@ -4,7 +4,8 @@ from collections.abc import Mapping, Sequence
 from typing import Union, cast
 
 from common.samples import Split
-from hstu.data.events import ACTIONS, EventLog
+from common.ranking import ACTIONS
+from hstu.data.events import EventLog
 from hstu.data.schema import ClickReference, RankingReference
 
 

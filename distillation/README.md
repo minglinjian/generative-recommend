@@ -14,7 +14,7 @@
 
 ```text
 distillation/
-├── train.py       # 配置基线与蒸馏实验
+├── train.py       # 冻结教师并训练学生
 ├── epoch.py       # 执行单轮训练
 ├── losses.py      # 计算分类、候选表示和请求内排序蒸馏损失
 └── benchmark.py   # 比较教师与学生的单请求前向耗时

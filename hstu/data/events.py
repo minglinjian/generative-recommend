@@ -6,6 +6,7 @@ from functools import cached_property
 from typing import cast
 
 from common.json_io import fingerprint, read_lines, write_lines
+from common.ranking import ACTIONS
 from common.samples import Split
 from common.schema import FilePath, ItemId
 from common.validation import integer
@@ -18,8 +19,6 @@ from hstu.data.schema import (
     RankingReference,
 )
 
-# 标签、损失、预测概率与排序权重都沿用此列顺序，不能各自重新排序。
-ACTIONS = ('click', 'favorite', 'purchase')
 # 同秒同请求同商品的确定性顺序：曝光在反馈前；不推断秒内真实先后。
 ACTION_IDS = {action: i for i, action in enumerate(('exposure', *ACTIONS), start=1)}
 DEFAULT_WINDOWS = dict(click=3600, favorite=86400, purchase=604800)

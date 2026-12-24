@@ -41,7 +41,7 @@
 
 ## 源码路径
 
-[固定请求目标](data/prepare.py) → [展开候选](data/dataset.py) → [读取候选位置](model.py) → [训练选模](train.py)。评估时用[指标函数](metrics.py)按请求重新聚合。
+[固定请求目标](data/prepare.py) → [展开候选](data/dataset.py) → [读取候选位置](model.py) → [训练选模](train.py)。评估时用[指标函数](../../common/ranking/metrics.py)按请求重新聚合。
 
 ## 单独评估和线上排序分别怎么走
 

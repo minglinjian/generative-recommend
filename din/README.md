@@ -17,5 +17,6 @@ din/
 ├── model.py      # 按候选商品聚合用户兴趣
 ├── train.py      # 用二元交叉熵训练基线
 ├── evaluate.py   # 在固定测试集上评估
+├── checkpoint.py # 校验权重并恢复模型
 └── export.py     # 加载权重并输出候选得分
 ```

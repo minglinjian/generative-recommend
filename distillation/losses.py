@@ -5,7 +5,7 @@ import torch
 from torch import Tensor
 from torch.nn import functional as F
 
-from hstu.data.events import ACTIONS
+from common.ranking import ACTIONS
 
 
 def validate_temperature(temperature: float) -> None:

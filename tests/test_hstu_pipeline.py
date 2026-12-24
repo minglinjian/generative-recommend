@@ -9,11 +9,12 @@ from common.samples import split_paths
 from hstu.data.cli import event_paths
 from common.sample_checks import check_samples
 from hstu.data.events import EventLog, ItemIndex
-from hstu.ranking.metrics import multitask_metrics
+from common.ranking.metrics import multitask_metrics
 from hstu.data.synthetic import generate
 from hstu.ranking.train import train
 from hstu.ranking.data.prepare import prepare
-from hstu.ranking.export import load_ranker, rank_request
+from hstu.ranking.checkpoint import load_ranker
+from hstu.ranking.export import rank_request
 from hstu.ranking.evaluate import evaluate_checkpoint
 
 

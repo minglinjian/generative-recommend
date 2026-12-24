@@ -39,7 +39,7 @@ def main() -> None:
     parser.add_argument('--validation-file', type=Path, required=True, help='验证样本')
     args = parser.parse_args()
     from common.items.dataset import load_items
-    from .export import load_model
+    from .checkpoint import load_model
     model, _ = load_model(args.checkpoint)
     result = evaluate(model, {Split.TEST: load_items(args.test_file)['embeddings'],
                               Split.VALIDATION: load_items(args.validation_file)['embeddings']})

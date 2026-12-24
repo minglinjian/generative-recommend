@@ -7,6 +7,7 @@ import pytest
 import torch
 from hstu.data.cli import event_paths
 from common.json_io import read_lines, write_lines
+from common.ranking import ACTIONS
 from common.samples import Split, split_paths
 from distillation.epoch import train_epoch
 from mtgr.data.prepare import prepare
@@ -16,7 +17,8 @@ from mtgr.data.dataset import load_data, collate_windows, MODEL_INPUTS
 from mtgr.features import fit_features
 from mtgr.train import train as train_teacher
 from din.model import DINRanker
-from din.export import load_ranker
+from din.checkpoint import load_ranker
+from din.train import train as train_baseline
 from distillation.train import train
 from distillation.losses import logit_loss, feature_loss, relation_loss
 
@@ -103,17 +105,20 @@ def test_din_causality_and_empty_history(prepared):
 @pytest.mark.parametrize('method,metric', [('none','mse'), ('logit','mse'), ('feature','mse'),
                                            ('feature','cosine'), ('relation','mse')])
 def test_training_and_independent_reload(prepared, tmp_path, method, metric):
-    teacher_dir = tmp_path / 'teacher'
-    train_teacher(prepared, teacher_dir, split_files=split_paths(prepared),
-                  epochs=1, d_model=8, nhead=2, num_layers=1)
-    checkpoint = teacher_dir / 'best.pt'
-    before = checkpoint.read_bytes()
     output = tmp_path / 'student'
-    result = train(prepared, output, split_files=split_paths(prepared),
-                   teacher_checkpoint=checkpoint if method != 'none' else None,
-                   method=method, feature_metric=metric, epochs=1, d_model=4)
-    assert checkpoint.read_bytes() == before
-    checkpoint.unlink()
+    if method == 'none':
+        result = train_baseline(prepared, output, split_files=split_paths(prepared), epochs=1, d_model=4)
+    else:
+        teacher_dir = tmp_path / 'teacher'
+        train_teacher(prepared, teacher_dir, split_files=split_paths(prepared),
+                      epochs=1, d_model=8, nhead=2, num_layers=1)
+        checkpoint = teacher_dir / 'best.pt'
+        before = checkpoint.read_bytes()
+        result = train(prepared, output, split_files=split_paths(prepared),
+                       teacher_checkpoint=checkpoint,
+                       method=method, feature_metric=metric, epochs=1, d_model=4)
+        assert checkpoint.read_bytes() == before
+        checkpoint.unlink()
     model, state = load_ranker(output / 'best.pt')
     assert result['best_epoch'] == 1 and state['model_type'] == 'din'
     datasets, _, _ = load_data(prepared, split_files=split_paths(prepared))
@@ -122,6 +127,9 @@ def test_training_and_independent_reload(prepared, tmp_path, method, metric):
     assert torch.isfinite(model(**inputs)).all()
 
     if method == 'none':
+        history, = read_lines(output / 'history.jsonl')
+        assert len(history['training_loss']) == len(history['valid_counts']) == len(ACTIONS)
+        assert state['training_config']['teacher_checkpoint'] is None
         evaluated = subprocess.run([sys.executable, '-m', 'din.evaluate', '--checkpoint',
                                     str(output / 'best.pt'), '--test-file', str(prepared / 'test.txt')],
                                    check=True, capture_output=True, text=True)

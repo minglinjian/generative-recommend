@@ -42,10 +42,12 @@ onerec/
 │   ├── simulator.py      # 用户反馈模拟器
 │   └── percentile.py     # 观看时长分位数
 ├── training/             # 训练与对齐
-│   ├── supervised.py     # 监督训练与验证
+│   ├── supervised.py     # 监督训练流程
+│   ├── config.py         # 共享模型配置与梯度裁剪上限
+│   ├── metrics.py        # 会话指标累积与验证
 │   ├── policy.py         # 策略采样与重放
 │   ├── advantages.py     # 逐视频优势计算
-│   ├── losses.py         # DPO、GBPO 损失
+│   ├── losses.py         # NTP、DPO、GBPO 损失
 │   ├── checkpoint.py     # 权重保存路径与模型恢复
 │   └── cli.py            # 公共命令行参数
 ├── v1/                   # V1 模型组装、奖励模型训练与 IPA 对齐

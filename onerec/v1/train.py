@@ -1,5 +1,6 @@
 """OneRec V1 监督训练入口。"""
-from onerec.training.supervised import supervised_parser, train
+from onerec.training.cli import supervised_parser
+from onerec.training.supervised import train
 
 from .model import OneRecV1
 

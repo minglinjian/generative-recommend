@@ -7,7 +7,8 @@ from operator import itemgetter
 from typing import Optional
 
 from common.validation import integer
-from hstu.data.events import ACTIONS, ItemIndex
+from common.ranking import ACTIONS
+from hstu.data.events import ItemIndex
 from hstu.data.schema import Event
 from hstu.inputs import ACTION_IDS
 from mtgr.schema import (

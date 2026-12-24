@@ -4,9 +4,9 @@ from torch.optim import Optimizer
 from torch.utils.data import DataLoader
 
 from common.schema import model_inputs
-from hstu.data.events import ACTIONS
+from common.ranking import ACTIONS
 
-from .losses import masked_loss_with_stats
+from common.ranking.losses import masked_loss_with_stats
 from .model import MODEL_INPUTS, HSTURanker
 
 

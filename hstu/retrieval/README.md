@@ -21,5 +21,6 @@ hstu/retrieval/
 ├── train.py         # 启动全库分类训练
 ├── epoch.py         # 按下一次点击更新模型
 ├── evaluate.py      # 验证全库分类损失
+├── checkpoint.py    # 校验权重并恢复模型
 └── export.py        # 导出用户和商品单位向量
 ```

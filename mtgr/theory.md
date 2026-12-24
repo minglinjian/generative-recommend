@@ -70,7 +70,7 @@ X → GroupLN → UVQK 映射
 
 `schema.py` 用 `TokenGroup` 枚举标识语义组（如 `TokenGroup.TARGET`），用 `NumericFeatures` 的字段顺序确定数值列。用户统计字段、词表大小、特征维度和版本由 `FeatureSchema` 统一管理；编码器、标准化、数据校验和 DIN 共用该协议。行为词表与任务顺序复用 `hstu.data.events`，相关维度从定义推导。
 
-[代码组织](README.md#代码组织)列出各模块职责。要核对训练目标，从[曝光与反馈协议](../hstu/data/schema.md)读到 HSTU 排序共用的[成熟标签损失](../hstu/ranking/losses.py)和[排序指标](../hstu/ranking/metrics.py)。
+[代码组织](README.md#代码组织)列出各模块职责。要核对训练目标，从[曝光与反馈协议](../hstu/data/schema.md)读到 HSTU 排序共用的[成熟标签损失](../common/ranking/losses.py)和[排序指标](../common/ranking/metrics.py)。
 
 ## MTGR 怎样指导 DIN 学习？
 

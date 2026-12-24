@@ -4,7 +4,6 @@ from collections.abc import Callable, Sequence
 import torch
 from torch import Tensor
 
-from generation.transformer import SIDTransformer
 from semantic_ids.vocabulary import TokenSequence
 
 Beam = tuple[TokenSequence, float]  # 前缀与累计对数概率
@@ -20,7 +19,7 @@ def _beam_sort_key(candidate: Beam) -> tuple[float, TokenSequence]:
 
 
 def expand_beams(
-    model: SIDTransformer,
+    decode: Callable[[Tensor, Tensor, Tensor], Tensor],
     beams: list[list[Beam]],
     memory: Tensor,
     padding: Tensor,
@@ -29,7 +28,7 @@ def expand_beams(
 ) -> list[list[Beam]]:
     """在目录允许的分支中为每个用户保留得分最高的路径。
 
-    :param model: 负责根据历史表示和当前前缀预测下一步的解码模型。
+    :param decode: 根据前缀、历史表示和补齐掩码计算词表分数。
     :param beams: 按用户分组的候选前缀及其累计对数概率。
     :param memory: 编码器输出的历史表示 [B,S,D]。
     :param padding: 历史补齐掩码 [B,S]，True 表示忽略该位置。
@@ -50,8 +49,8 @@ def expand_beams(
         return beams
     decoder_input = torch.tensor(prefixes, dtype=torch.long, device=device)
     owner_index = torch.tensor(owners, device=device)
-    logits = model.decode(decoder_input, memory.index_select(0, owner_index),
-                          padding.index_select(0, owner_index))[:, -1]
+    logits = decode(decoder_input, memory.index_select(0, owner_index),
+                    padding.index_select(0, owner_index))[:, -1]
     if not torch.isfinite(logits).all():
         raise RuntimeError('生成 logits 出现非有限数')
     # 先在完整词表上计算概率，再过滤目录外的分支，保持不同前缀的分数可比。

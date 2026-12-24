@@ -8,35 +8,17 @@ from torch import Tensor
 from common.cli import RQ_VAE, parser_for
 from common.items.dataset import load_items
 from common.items.preprocessing import standardize
-from common.runtime import (
-    evaluation_mode,
-    load_checkpoint,
-    reserve_output_dir,
-    resolve_device,
-    write_json,
-)
-from common.schema import Checkpoint, FilePath, SIDStatistics
+from common.runtime import evaluation_mode, reserve_output_dir, write_json
+from common.schema import FilePath, SIDStatistics
 from semantic_ids.catalog import Catalog
 
 from .metrics import sid_statistics
 from .model import RQVAE
+from .checkpoint import load_model
 
 
 class ExportStatistics(SIDStatistics):
     checkpoint_epoch: int
-
-
-def load_model(checkpoint: FilePath, device: str = 'cpu') -> tuple[RQVAE, Checkpoint]:
-    """在指定设备重建量化模型，返回评估模式的模型和权重字典。
-
-    :param checkpoint: 要加载的模型权重与配置文件路径。
-    :param device: 可选，执行张量计算的设备。
-    """
-    selected_device = resolve_device(device)
-    state = load_checkpoint(checkpoint)
-    model = RQVAE(**state['model_config']).to(selected_device)
-    model.load_state_dict(state['model_state'])
-    return model.eval(), state
 
 
 @torch.inference_mode()

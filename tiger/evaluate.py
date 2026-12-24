@@ -12,7 +12,7 @@ from tiger.generation import Generator
 from tiger.metrics import ranking_metrics
 
 from .data.dataset import load_data
-from .export import load_recommender
+from .checkpoint import load_recommender
 
 
 def evaluate_model(

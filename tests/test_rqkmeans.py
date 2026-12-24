@@ -48,7 +48,8 @@ def test_stable_codes_and_degenerate_data():
 
 def test_pipeline(tmp_path):
     from rqkmeans.train import train
-    from rqkmeans.export import export, load_model
+    from rqkmeans.checkpoint import load_model
+    from rqkmeans.export import export
     from semantic_ids.catalog import Catalog
     source = tmp_path / 'data'
     prepare(source, n_items=100, input_dim=8)
@@ -72,7 +73,8 @@ def test_pipeline(tmp_path):
 
 def test_checkpoint_reload_and_version(tmp_path):
     from rqkmeans.train import train
-    from rqkmeans.export import load_model, encode_items
+    from rqkmeans.checkpoint import load_model
+    from rqkmeans.export import encode_items
     out = tmp_path / 'fit'
     prepare(tmp_path / "data", n_items=80)
     train(tmp_path / "data", out, split_files=split_paths(tmp_path / "data"), codebook_size=4, iterations=3)
@@ -95,7 +97,7 @@ def test_symmetric_exact_solution():
 
 def test_validation_values_do_not_change_fit(tmp_path):
     from rqkmeans.train import train
-    from rqkmeans.export import load_model
+    from rqkmeans.checkpoint import load_model
     prepare(tmp_path / 'data', n_items=80, input_dim=4)
     train(tmp_path / 'data', tmp_path / 'a', split_files=split_paths(tmp_path / 'data'),
           codebook_size=4, iterations=3)
@@ -121,7 +123,7 @@ def test_encoding_overflow_is_rejected():
 @pytest.mark.parametrize('damage', ['algorithm', 'shape', 'nan'])
 def test_corrupt_checkpoint_is_rejected(tmp_path, damage):
     from rqkmeans.train import train
-    from rqkmeans.export import load_model
+    from rqkmeans.checkpoint import load_model
     prepare(tmp_path / 'data', n_items=80)
     train(tmp_path / 'data', tmp_path / 'fit', split_files=split_paths(tmp_path / 'data'),
           codebook_size=4, iterations=2)

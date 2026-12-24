@@ -7,13 +7,13 @@ import torch
 from common.json_io import read_lines
 from common.runtime import reserve_output_dir
 from common.samples import INPUT_CONFIG
-from common.training import training_loader
+from common.training import setup_training, training_loader
 
 from onerec.data.schema import REWARD_FILE
 from onerec.features.batching import reward_batch
 from onerec.training.checkpoint import REWARD, output_for
 from onerec.training.cli import DATA, add_model_dimensions, training_parser
-from onerec.training.supervised import MAX_GRAD_NORM, dimensions, setup_training
+from onerec.training.config import MAX_GRAD_NORM, shared_model_config
 from .evaluate import evaluate
 from onerec.reward.model import RewardModel
 
@@ -23,11 +23,11 @@ def train(args: Namespace) -> None:
 
     :param args: 训练与验证文件、模型维度、优化参数及权重输出目录。
     """
-    setup_training(args)
+    setup_training(args.epochs, args.batch_size, args.learning_rate, args.seed, args.threads)
     config_row, = read_lines(args.train_file.parent / INPUT_CONFIG)
     rows = read_lines(args.train_file)
     valid = read_lines(args.validation_file)
-    model = RewardModel(**dimensions(config_row, rows, args))
+    model = RewardModel(**shared_model_config(config_row, rows, args))
     loader = training_loader(rows, args.batch_size, args.seed, collate_fn=reward_batch)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
     with reserve_output_dir(args.output_dir):

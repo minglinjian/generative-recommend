@@ -63,7 +63,7 @@ class Generator:
             beams: list[list[Beam]] = [[((self.catalog.vocabulary.bos,), 0.)] for _ in histories]
             # 最后一步为 EOS，其概率同样影响完整候选排序。
             for _ in range(len(self.catalog.sizes) + 1):
-                beams = expand_beams(self.model, beams, memory, padding, beam_width,
+                beams = expand_beams(self.model.decode, beams, memory, padding, beam_width,
                                      lambda owner, prefix: self.children[prefix[1:]])
         return [self._rank_items(candidates, top_k) for candidates in beams]
 

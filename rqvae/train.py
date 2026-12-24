@@ -103,7 +103,7 @@ def train(
             if epoch == 1 or epoch % 10 == 0 or epoch == epochs:
                 print(f"轮次 {epoch:3d}/{epochs} | 训练重构 {training_metrics['reconstruction']:.6f} | "
                       f"验证重构 {validation_metrics['reconstruction']:.6f}", flush=True)
-        from .export import load_model
+        from .checkpoint import load_model
 
         best_model, checkpoint = load_model(output.best_path, device)
         summary = dict(

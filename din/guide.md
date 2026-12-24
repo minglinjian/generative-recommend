@@ -21,7 +21,7 @@ python3 -m din.export --checkpoint artifacts/din/baseline/best.pt \
 
 [DIN](model.py)对同一请求的每件候选分别计算兴趣向量。例如，面对一件运动鞋和一本书，模型会用两个候选分别给同一段历史中的行为打权重，再加权汇总。空历史对应零兴趣向量。最后结合候选特征和用户属性，预测点击、收藏、购买。
 
-`din.train` 复用[学生训练程序](../distillation/train.py)，默认关闭蒸馏。只用成熟标签计算二元交叉熵（BCE），按验证集 BCE 最低选模。
+`din.train` 通过[监督训练](train.py)更新模型。只用成熟标签计算二元交叉熵（BCE），按验证集 BCE 最低选模。
 
 ```bash
 python3 -m din.train \
@@ -30,7 +30,7 @@ python3 -m din.train \
   --output-dir artifacts/din/baseline --epochs 3
 ```
 
-检查 `artifacts/din/baseline` 中的 `history.jsonl` 和 `best.pt`。`summary.json` 记录最佳轮次和验证结果。第 2 步单独计算测试指标。后续比较蒸馏效果时保留这份基线，学生从头训练。
+检查 `artifacts/din/baseline` 中的 `history.jsonl` 和 `best.pt`。每轮的 `training_loss` 和 `valid_counts` 按点击、收藏、购买的顺序记录平均损失和成熟标签数。`skipped_batches` 记录没有成熟标签的批次数。`summary.json` 记录最佳轮次和验证结果。第 2 步单独计算测试指标。后续比较蒸馏效果时保留这份基线，学生从头训练。
 
 ### 2. 在测试集评估
 

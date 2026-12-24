@@ -11,7 +11,8 @@ from common.json_io import write_lines
 from common.runtime import reserve_output_dir
 from common.schema import FilePath
 from common.validation import integer
-from hstu.data.events import ACTIONS, DEFAULT_WINDOWS
+from common.ranking import ACTIONS
+from hstu.data.events import DEFAULT_WINDOWS
 from hstu.data.schema import EventMetadata, Exposure, LoggedEvent
 
 DAY = 86400

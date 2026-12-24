@@ -27,5 +27,6 @@ tiger/
 ├── train.py           # 启动推荐模型训练
 ├── epoch.py           # 使用右移的真实码字训练
 ├── evaluate.py        # 评估下一商品推荐效果
+├── checkpoint.py      # 校验权重并恢复模型
 └── export.py          # 加载模型并导出推荐列表
 ```

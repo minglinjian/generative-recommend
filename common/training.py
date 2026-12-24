@@ -36,6 +36,13 @@ def validate_training_options(
         raise ValueError('学习率须为有限正数')
 
 
+def setup_training(epochs: int, batch_size: int, learning_rate: float, seed: int, threads: int) -> None:
+    """校验训练参数，再设置 PyTorch 的线程数和随机种子。"""
+    validate_training_options(epochs, batch_size, learning_rate, seed, threads)
+    torch.set_num_threads(threads)
+    torch.manual_seed(seed)
+
+
 def training_loader(
     dataset: Union[Dataset, Sequence[Any]],
     batch_size: int,

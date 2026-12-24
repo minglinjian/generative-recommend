@@ -10,7 +10,7 @@ from tiger.data.prepare import prepare
 from tiger.data.dataset import load_data
 from semantic_ids.catalog import Catalog
 from tiger.train import train
-from tiger.export import load_recommender
+from tiger.checkpoint import load_recommender
 from tiger.evaluate import evaluate_model
 
 

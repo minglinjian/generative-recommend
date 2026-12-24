@@ -9,7 +9,8 @@ from common.items.preprocessing import fit_standardizer
 from common.items.dataset import load_items
 from common.items.dataset import load_prepared_items
 from rqvae.data.prepare import prepare
-from rqvae.export import encode_items, export, load_model
+from rqvae.checkpoint import load_model
+from rqvae.export import encode_items, export
 from rqvae.train import train
 from common.runtime import resolve_device
 

@@ -13,8 +13,8 @@ from common.runtime import reserve_output_dir
 from common.samples import Split, training_files
 from common.schema import FilePath, SplitFiles
 from common.training import TrainingOutput, training_loader, validate_training_options
-from hstu.data.events import ACTIONS
-from hstu.ranking.metrics import validate_weights
+from common.ranking import ACTIONS
+from common.ranking.metrics import validate_weights
 
 from .data.dataset import collate_examples, load_data
 from .epoch import train_epoch

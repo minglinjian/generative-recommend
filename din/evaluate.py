@@ -8,12 +8,12 @@ from common.cli import DIN, MTGR, add_sample_files, parser_for
 from common.samples import Split
 from common.validation import integer
 from mtgr.data.dataset import load_data
-from mtgr.evaluate import evaluate_model
+from mtgr.metrics import evaluate_model
 
 
 def main() -> None:
     """解析命令行选项，评估 DIN 固定测试集及训练发生率基线。"""
-    from .export import load_ranker
+    from .checkpoint import load_ranker
     parser = parser_for('评估 DIN 固定测试集及训练发生率基线')
     parser.add_argument('--checkpoint', type=Path, default=DIN / 'baseline/best.pt', help='要加载的模型权重')
     add_sample_files(parser, MTGR, splits=(Split.TEST,))
@@ -33,7 +33,7 @@ def main() -> None:
     if args.timings:
         from common.runtime import write_json
         from distillation.benchmark import measure_forward_ms
-        from mtgr.export import load_ranker as load_teacher
+        from mtgr.checkpoint import load_ranker as load_teacher
         checkpoint = state['training_config']['teacher_checkpoint']
         teacher = load_teacher(checkpoint)[0] if checkpoint else None
         write_json(args.timings, measure_forward_ms(datasets[Split.TEST], model, teacher))

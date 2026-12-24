@@ -9,11 +9,14 @@ from semantic_ids.catalog import Catalog
 from common.json_io import write_lines
 from common.runtime import reserve_output_dir
 from common.validation import integer
+from common.training import setup_training
+
 from onerec.data.dataset import batches, load_sessions
 from onerec.modules.generation import Generator
 from onerec.training.checkpoint import POLICY, output_for, restore
 from onerec.training.cli import add_session_inputs, training_parser
-from onerec.training.supervised import MAX_GRAD_NORM, setup_training, validate
+from onerec.training.config import MAX_GRAD_NORM
+from onerec.training.metrics import validate
 
 from ..model import OneRecV2
 from onerec.reward.simulator import Simulator
@@ -22,7 +25,7 @@ from .rollout import add_exposure_options, rollout
 
 
 def train(args: Namespace) -> None:
-    setup_training(args)
+    setup_training(args.epochs, args.batch_size, args.learning_rate, args.seed, args.threads)
     catalog = Catalog.load(args.catalog)
     integer(args.updates, '每批更新次数', 1)
     model = restore(args.checkpoint, catalog)

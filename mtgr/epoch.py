@@ -6,8 +6,8 @@ from torch.optim import Optimizer
 from torch.utils.data import DataLoader
 
 from common.schema import model_inputs
-from hstu.data.events import ACTIONS
-from hstu.ranking.losses import masked_loss_with_stats
+from common.ranking import ACTIONS
+from common.ranking.losses import masked_loss_with_stats
 from mtgr.model import MTGRRanker
 from mtgr.schema import TokenGroup
 

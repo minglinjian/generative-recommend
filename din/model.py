@@ -4,7 +4,7 @@ from typing import TypedDict
 import torch
 from torch import Tensor, nn
 
-from hstu.data.events import ACTIONS
+from common.ranking import ACTIONS
 from mtgr.schema import FeatureState, TokenGroup
 from mtgr.tokenizer import FeatureTokenizer
 

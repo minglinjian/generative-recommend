@@ -1,11 +1,9 @@
-"""小型 Encoder–Decoder：显式目标右移由数据层完成，模型负责掩码与损失。"""
+"""SID 模型共用的参数校验、位置嵌入和解码掩码。"""
 import math
-from abc import ABC, abstractmethod
-from typing import Generic, Optional, TypedDict, TypeVar
+from typing import TypedDict
 
 import torch
 from torch import Tensor, nn
-from torch.nn import Embedding
 
 from semantic_ids.vocabulary import Vocabulary
 
@@ -21,103 +19,41 @@ class TransformerConfig(TypedDict):
     dropout: float
 
 
-SourceT = TypeVar('SourceT')
+def transformer_config(vocab_size: int, sid_length: int, max_history: int, d_model: int,
+                       nhead: int, num_layers: int, dim_feedforward: int, dropout: float) -> TransformerConfig:
+    dimensions = (vocab_size, sid_length, max_history, d_model, nhead,
+                  num_layers, dim_feedforward)
+    if any(type(value) is not int or value <= 0 for value in dimensions):
+        raise ValueError('模型维度与层数必须为正整数')
+    if vocab_size <= Vocabulary.sid_offset or d_model % nhead or not 0 <= dropout < 1:
+        raise ValueError('词表须包含 SID，维度须整除头数，dropout 必须位于 [0,1)')
+    return dict(
+        vocab_size=vocab_size,
+        sid_length=sid_length,
+        max_history=max_history,
+        d_model=d_model,
+        nhead=nhead,
+        num_layers=num_layers,
+        dim_feedforward=dim_feedforward,
+        dropout=dropout,
+    )
 
 
-class SIDTransformer(nn.Module, ABC, Generic[SourceT]):
-    def __init__(
-        self,
-        vocab_size: int,
-        sid_length: int,
-        max_history: int = 20,
-        d_model: int = 128,
-        nhead: int = 4,
-        num_layers: int = 2,
-        dim_feedforward: int = 512,
-        dropout: float = 0.1,
-        *,
-        target_length: Optional[int] = None,
-    ) -> None:
-        """构建共享词嵌入、目标位置表和因果解码器。
+def embed_tokens(tokens: Tensor, embedding: nn.Embedding, positions: nn.Embedding, dropout: nn.Dropout) -> Tensor:
+    """按隐藏维度缩放共享词嵌入，再叠加当前序列的位置嵌入。"""
+    position_ids = torch.arange(tokens.size(1), device=tokens.device)
+    return dropout(embedding(tokens) * math.sqrt(embedding.embedding_dim) + positions(position_ids))
 
-        :param vocab_size: 包括特殊标记和所有 SID 位置区间的词表大小。
-        :param sid_length: 单件商品的 SID 位置数，包含目录消歧位。
-        :param max_history: 可选，每个请求最多保留的最近历史商品数。
-        :param d_model: 可选，每个位置的隐藏向量维度。
-        :param nhead: 可选，多头注意力的头数，须整除隐藏维度。
-        :param num_layers: 可选，堆叠的网络层数。
-        :param dim_feedforward: 可选，Transformer 前馈网络的中间层宽度。
-        :param dropout: 可选，训练时随机丢弃激活值的概率。
-        :param target_length: 解码位置表容量，省略时容纳一个 SID 和结束标记。
-        """
-        super().__init__()
-        dimensions = (vocab_size, sid_length, max_history, d_model, nhead,
-                      num_layers, dim_feedforward)
-        if any(type(value) is not int or value <= 0 for value in dimensions):
-            raise ValueError('模型维度与层数必须为正整数')
-        if vocab_size <= Vocabulary.sid_offset or d_model % nhead or not 0 <= dropout < 1:
-            raise ValueError('词表须包含 SID，维度须整除头数，dropout 必须位于 [0,1)')
-        self.config: TransformerConfig = dict(
-            vocab_size=vocab_size,
-            sid_length=sid_length,
-            max_history=max_history,
-            d_model=d_model,
-            nhead=nhead,
-            num_layers=num_layers,
-            dim_feedforward=dim_feedforward,
-            dropout=dropout,
-        )
-        self.embedding = nn.Embedding(vocab_size, d_model, padding_idx=Vocabulary.pad)
-        self.target_positions = nn.Embedding(sid_length + 1 if target_length is None else target_length, d_model)
-        self.dropout = nn.Dropout(dropout)
-        self._build_blocks(d_model, nhead, num_layers, dim_feedforward, dropout)
-        self.output = nn.Linear(d_model, vocab_size)
 
-    def _build_blocks(self, d_model: int, nhead: int, num_layers: int,
-                      dim_feedforward: int, dropout: float) -> None:
-        """允许仅解码器模型复用位置表、词嵌入和输出层。"""
-        encoder_layer = nn.TransformerEncoderLayer(d_model, nhead, dim_feedforward, dropout, batch_first=True)
-        decoder_layer = nn.TransformerDecoderLayer(d_model, nhead, dim_feedforward, dropout, batch_first=True)
-        # 禁用 nested tensor，使训练/推理及不同 padding 布局使用同一计算路径。
-        self.encoder = nn.TransformerEncoder(encoder_layer, num_layers, enable_nested_tensor=False)
-        self.decoder = nn.TransformerDecoder(decoder_layer, num_layers)
+def causal_mask(tokens: Tensor) -> Tensor:
+    """屏蔽未来位置，保留当前位置已知的右移输入。"""
+    length = tokens.size(1)
+    return torch.ones(length, length, dtype=torch.bool, device=tokens.device).triu(1)
 
-    def _embed(self, tokens: Tensor, positions: Embedding) -> Tensor:
-        """将词嵌入缩放后与位置嵌入相加，并按训练模式应用 dropout。
 
-        :param tokens: 需要叠加位置表示的 token 矩阵 [B,L]。
-        :param positions: 与当前输入序列对应的位置嵌入表。
-        :return: 形状为 [批量,长度,隐藏维度] 的浮点表示。
-        """
-        position_ids = torch.arange(tokens.shape[1], device=tokens.device)
-        return self.dropout(self.embedding(tokens) * math.sqrt(self.config['d_model'])
-                            + positions(position_ids))
-
-    @abstractmethod
-    def encode(self, source: SourceT) -> tuple[Tensor, Tensor]:
-        """根据任务输入生成历史表示及补齐掩码。"""
-
-    def decode(self, decoder_input: Tensor, memory: Tensor, source_padding: Tensor) -> Tensor:
-        """用右移输入 [B,T] 查询历史 [B,S,D]，得到词表分数 [B,T,V]。
-
-        :param decoder_input: 右移后的解码 token [B,T]，每行从起始标记开始。
-        :param memory: 编码器输出的历史表示 [B,S,D]。
-        :param source_padding: 编码器使用的历史补齐掩码 [B,S]。
-        """
-        embedded = self._embed(decoder_input, self.target_positions)
-        length = decoder_input.shape[1]
-        # 行是预测位置，列是可读取的输入位置。严格上三角屏蔽未来，保留当前位置的已知输入。
-        causal = torch.ones(length, length, dtype=torch.bool, device=decoder_input.device).triu(1)
-        hidden = self.decoder(embedded, memory, tgt_mask=causal,
-                              tgt_key_padding_mask=decoder_input.eq(Vocabulary.pad),
-                              memory_key_padding_mask=source_padding)
-        return self.output(hidden)
-
-    def forward(self, source: SourceT, decoder_input: Tensor) -> Tensor:
-        """根据历史和右移目标 [B,T]，输出词表分数 [B,T,V]。
-
-        :param source: 任务定义的历史输入。
-        :param decoder_input: 右移后的解码 token [B,T]，每行从起始标记开始。
-        """
-        memory, padding = self.encode(source)
-        return self.decode(decoder_input, memory, padding)
+def decode_tokens(decoder: nn.TransformerDecoder, hidden: Tensor, tokens: Tensor,
+                  memory: Tensor, source_padding: Tensor) -> Tensor:
+    """标准解码器同时屏蔽未来位置、目标补齐和历史补齐。"""
+    return decoder(hidden, memory, tgt_mask=causal_mask(tokens),
+                   tgt_key_padding_mask=tokens.eq(Vocabulary.pad),
+                   memory_key_padding_mask=source_padding)

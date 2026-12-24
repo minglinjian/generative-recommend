@@ -12,7 +12,7 @@ from tiger.baselines import popular_items
 
 
 def encoded_dataset(examples, catalog, max_history=20):
-    from tiger.data.prepare import encode_target
+    from tiger.data.dataset import encode_target
     return SequenceDataset([encode_target(catalog, history, item, max_history) for history, item in examples])
 
 

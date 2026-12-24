@@ -14,12 +14,12 @@ from common.sequences import DEFAULT_HISTORY, STORAGE, add_history_limit
 from common.validation import integer
 from hstu.data.checks import validate_references
 from hstu.data.cli import add_event_files
+from common.ranking import ACTIONS
 from hstu.data.events import EventLog
 from hstu.data.schema import Event
 from .windows import WindowBuilder
 from .dataset import WindowDataset
 from mtgr.features import fit_features
-from mtgr.evaluate import fit_baseline
 from mtgr.schema import (
     TASK,
     FeatureSchema,
@@ -85,6 +85,21 @@ def validate_request_features(row: Union[WindowReference, WindowRequest]) -> Non
             # 严格区分数字和布尔值，避免 True 被当作 1。
             if type(value) not in (int, float) or not -limit <= value <= limit:
                 raise ValueError(f'请求 {request_id} 的特征必须为 float32 范围内的有限数值')
+
+
+def fit_baseline(dataset: WindowDataset) -> list[float]:
+    """仅用训练曝光拟合三目标常量发生率，拉普拉斯平滑避免 0/1 概率。
+
+    :param dataset: 仅限训练切分的数据集，避免将留出数据用于统计。
+    """
+    positives, counts = torch.zeros(len(ACTIONS)), torch.zeros(len(ACTIONS))
+    for position in range(len(dataset)):
+        row = dataset[position]
+        positives += (row['labels'] * row['mask']).sum(0)
+        counts += row['mask'].sum(0)
+    if (counts == 0).any():
+        raise ValueError('训练集每个目标都需要成熟标签')
+    return ((positives + 1) / (counts + 2)).tolist()
 
 
 def prepare(

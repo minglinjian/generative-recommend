@@ -95,7 +95,7 @@ class Generator:
                 beams = [[(prefix + (Vocabulary.bos,), score) for prefix, score in group]
                          for group in beams]
                 for _ in range(self.width):
-                    beams = expand_beams(self.model, beams, memory, padding, beam_width,
+                    beams = expand_beams(self.model.decode, beams, memory, padding, beam_width,
                                          lambda owner, prefix: self.allowed(excluded[owner], prefix))
         return [[dict(items=self.items(prefix), score=score) for prefix, score in group]
                 for group in beams]

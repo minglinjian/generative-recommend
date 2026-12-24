@@ -18,10 +18,11 @@ hstu/ranking/
 │   ├── prepare.py   # 按请求准备曝光样本
 │   └── dataset.py   # 将请求样本转换为模型输入
 ├── model.py         # 多目标排序模型
-├── losses.py        # 按标签成熟情况计算损失
-├── metrics.py       # 统计各目标的排序指标
 ├── train.py         # 启动排序训练
 ├── epoch.py         # 按曝光候选更新模型
 ├── evaluate.py      # 评估固定曝光集
+├── checkpoint.py    # 校验权重并恢复模型
 └── export.py        # 为外部候选打分
 ```
+
+成熟标签的[损失计算](../../common/ranking/losses.py)和[排序指标](../../common/ranking/metrics.py)与 MTGR、DIN 共用。

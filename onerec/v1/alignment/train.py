@@ -10,7 +10,7 @@ from semantic_ids.catalog import Catalog
 
 from common.json_io import read_lines, write_lines
 from common.runtime import reserve_output_dir
-from common.training import training_loader
+from common.training import setup_training, training_loader
 from common.validation import integer
 
 from onerec.data.dataset import batches, load_sessions
@@ -18,7 +18,7 @@ from onerec.data.schema import REQUESTS_FILE
 from onerec.features.batching import preference_batch, training_batch
 from onerec.training.checkpoint import POLICY, REWARD, output_for, restore
 from onerec.training.cli import DATA, MOE, REWARD_MODEL, add_beam_width, add_session_inputs, training_parser
-from onerec.training.supervised import setup_training, validate
+from onerec.training.metrics import validate
 from ..model import OneRecV1
 from .epoch import align_epoch
 from .preferences import preferences
@@ -29,7 +29,7 @@ def train(args: Namespace) -> None:
 
     :param args: 初始策略、奖励模型、采样轮数、偏好阈值及联合训练选项。
     """
-    setup_training(args)
+    setup_training(args.epochs, args.batch_size, args.learning_rate, args.seed, args.threads)
     catalog = Catalog.load(args.catalog)
     integer(args.rounds, '迭代轮数', 1)
     integer(args.beam_width, '偏好搜索宽度', 2)

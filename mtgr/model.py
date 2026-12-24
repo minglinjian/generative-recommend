@@ -3,7 +3,7 @@ from typing import TypedDict
 
 from torch import Tensor, nn
 
-from hstu.data.events import ACTIONS
+from common.ranking import ACTIONS
 from mtgr.schema import FeatureState, TokenGroup
 
 from .backbone import MTGRBlock

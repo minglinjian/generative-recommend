@@ -8,7 +8,7 @@
 
 1. [准备程序](data/prepare.py)调用 [build_sample()](data/dataset.py)，按 `history_end` 截断历史并构造画像、行为、目标列表和奖励。
 2. [training_batch()](features/batching.py)补齐长短期行为，返回用户特征、右移输入和目标。[UserEncoder](features/context.py)拼接三路表示。
-3. [监督训练](training/supervised.py)计算有效码位的交叉熵。V1 可加入专家均衡损失，V2 在参数更新后调整路由偏置。两版都按验证集交叉熵选模。
+3. [监督训练](training/supervised.py)计算[有效码位的交叉熵](training/losses.py)。V1 可加入专家均衡损失，V2 在参数更新后调整路由偏置。两版都按[验证集交叉熵](training/metrics.py)选模。
 4. [权重加载](training/checkpoint.py)按架构恢复模型。[模型基类](modules/base.py)的 `log_probability()` 计算整份列表的对数概率。
 
 ## 完整实验

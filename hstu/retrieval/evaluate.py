@@ -44,7 +44,7 @@ def main() -> None:
     args = parser.parse_args()
     from common.samples import Split
     from .data.dataset import collate, load_data
-    from .export import load_model
+    from .checkpoint import load_model
     model, state = load_model(args.checkpoint)
     datasets, _, _ = load_data(args.test_file.parent, split_files={Split.TEST: args.test_file})
     loader = DataLoader(datasets[Split.TEST], batch_size=state['training_config']['batch_size'], collate_fn=collate)

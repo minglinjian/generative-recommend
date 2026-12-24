@@ -1,4 +1,4 @@
-"""读取已经编码并右移的 SID 样本。"""
+"""编码并读取右移后的 SID 样本。"""
 from collections.abc import Sequence
 from typing import cast
 
@@ -11,6 +11,14 @@ from common.schema import FilePath, JsonRow, SplitFiles
 from semantic_ids.catalog import Catalog
 from semantic_ids.vocabulary import Vocabulary
 from tiger.data.schema import SequenceTensors, TargetExample
+
+
+def encode_target(catalog: Catalog, history: list[int], target: int, max_history: int) -> TargetExample:
+    """准备好编码器输入、右移解码输入和含结束标记的标签。"""
+    vocab = catalog.vocabulary
+    codes = list(vocab.encode(catalog.item_to_sid[target]))
+    return dict(source=list(catalog.encode_history(history, max_history)), target=target,
+                inputs=[vocab.bos, *codes], labels=[*codes, vocab.eos])
 
 
 class SequenceDataset(Dataset):

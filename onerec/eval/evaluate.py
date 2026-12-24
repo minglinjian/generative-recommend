@@ -23,7 +23,7 @@ from onerec.data.dataset import batches, load_sessions
 from onerec.data.schema import SessionExample
 from onerec.modules.generation import Generator
 from onerec.training.checkpoint import restore
-from onerec.training.supervised import validate
+from onerec.training.metrics import validate
 
 from .metrics import metrics
 

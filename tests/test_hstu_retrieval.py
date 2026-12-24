@@ -13,7 +13,8 @@ from hstu.retrieval.data.prepare import prepare
 from hstu.retrieval.data.dataset import load_data
 from hstu.retrieval.model import HSTURetriever, INPUTS
 from hstu.retrieval.train import train
-from hstu.retrieval.export import load_model, export
+from hstu.retrieval.checkpoint import load_model
+from hstu.retrieval.export import export
 
 
 def test_training_and_export(tmp_path):

@@ -29,6 +29,6 @@
 
 ## 三个目标如何训练？
 
-候选、兴趣和用户统计拼接后通过融合层，预测头输出三个分数。每个分数独立转换成概率，点击和购买可以同时发生。训练使用[成熟标签损失](../hstu/ranking/losses.py)。[训练入口](train.py) 与[蒸馏训练](../distillation/epoch.py)共用更新流程，普通基线无需教师模型。蒸馏时可以取出预测头前的融合表示来学习教师特征。
+候选、兴趣和用户统计拼接后通过融合层，预测头输出三个分数。每个分数独立转换成概率，点击和购买可以同时发生。训练使用[成熟标签损失](../common/ranking/losses.py)。[训练入口](train.py) 只把候选表示送入预测头，按各任务的成熟标签计算损失。[蒸馏训练](../distillation/epoch.py)时可以取出预测头前的融合表示来学习教师特征。
 
 这是适配本项目三任务和异构特征的 DIN 实践版，不声称完整复现原论文的训练技巧。结构参考 [DeepCTR-Torch DIN](https://github.com/shenweichen/DeepCTR-Torch/blob/master/deepctr_torch/models/din.py)，运行示例无需安装该框架。

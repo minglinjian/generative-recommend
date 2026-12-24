@@ -21,5 +21,6 @@ rqkmeans/
 ├── train.py         # 拟合聚类中心与平衡偏置
 ├── evaluate.py      # 按切分评估语义 ID
 ├── metrics.py       # 统计语义 ID 的使用情况
+├── checkpoint.py    # 校验权重并恢复模型
 └── export.py        # 导出商品语义 ID
 ```

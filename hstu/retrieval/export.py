@@ -7,30 +7,15 @@ from torch import Tensor
 
 from common.cli import RETRIEVAL, parser_for
 from common.json_io import read_lines
-from common.runtime import load_checkpoint, reserve_output_dir, write_json
-from common.schema import Checkpoint, FilePath, model_inputs
+from common.runtime import reserve_output_dir, write_json
+from common.schema import FilePath, model_inputs
 from common.validation import integer
 from hstu.data import RETRIEVAL_TASK
 from hstu.data.events import ItemIndex
 
 from .data.dataset import collate, encode_history
-from .model import INPUTS, HSTURetriever
-
-
-def load_model(path: FilePath) -> tuple[HSTURetriever, Checkpoint]:
-    """核对商品映射，返回评估模式的召回模型及其权重字典。
-
-    :param path: 要读取的文件路径。
-    """
-    state = load_checkpoint(path)
-    if type(state.get('version')) is not int or state['version'] != 1 or state.get('model_type') != RETRIEVAL_TASK:
-        raise ValueError('召回 checkpoint 类型或版本无效')
-    index = ItemIndex(state['item_ids'])
-    if index.fingerprint != state['item_fingerprint'] or len(index.item_ids) != state['model_config']['num_items']:
-        raise ValueError('商品映射不一致')
-    model = HSTURetriever(**state['model_config'])
-    model.load_state_dict(state['model_state'])
-    return model.eval(), state
+from .model import INPUTS
+from .checkpoint import load_model
 
 
 def export(

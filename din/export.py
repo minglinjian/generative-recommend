@@ -7,21 +7,11 @@ import torch
 
 from common.cli import DIN, MTGR_REQUEST, parser_for
 from common.json_io import read_lines
-from common.schema import Checkpoint, FilePath
 from common.validation import integer
-from mtgr.export import load_ranker as load_model
-from mtgr.export import rank_request
+from mtgr.inference import rank_request
 from mtgr.schema import WindowRequest
 
-from .model import DINRanker
-
-
-def load_ranker(checkpoint: FilePath) -> tuple[DINRanker, Checkpoint]:
-    """验证 DIN 权重与窗口特征配置，返回重建的学生模型和原始权重字典。
-
-    :param checkpoint: 要加载的模型权重与配置文件路径。
-    """
-    return load_model(checkpoint, model_type="din", model_class=DINRanker)
+from .checkpoint import load_ranker
 
 
 def main() -> None:
