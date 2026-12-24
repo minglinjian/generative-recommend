@@ -50,6 +50,21 @@ def test_reward_and_preference_batch_order(request_data):
         torch.testing.assert_close(targets[:, -width:], expected[:, 1])
 
 
+def test_reward_averages_item_scores(request_data):
+    """每个位置先独立映射到奖励区间，再按列表取均值。"""
+    torch.manual_seed(7)
+    catalog, windows, profile, events = request_data
+    model = RewardModel(catalog.vocabulary.size, len(catalog.sizes), 2, windows).eval()
+    row = build_sample(profile, 240, events, windows)
+    source, codes = encode_lists(catalog, [dict(**row, target=[20, 40])])
+    states = []
+    model.sequence.register_forward_hook(lambda module, inputs, result: states.append(result[0]))
+    actual = model(source, codes)
+    first, second = states[0].unbind(dim=1)
+    expected = (model.head(first) + model.head(second)) / 2
+    torch.testing.assert_close(actual, expected.squeeze(-1))
+
+
 @pytest.mark.parametrize('family', [OneRecV1, OneRecV2])
 def test_context_mask_gradients_and_replay(request_data, family):
     torch.manual_seed(7)

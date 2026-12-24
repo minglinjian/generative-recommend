@@ -58,5 +58,6 @@ class RewardModel(nn.Module):
         # 先把补齐行清零，再按每个用户的有效位置数取均值，避免批内最长历史影响其他用户。
         history = tokens.masked_fill(padding.unsqueeze(-1), 0).sum(1) / (~padding).sum(1, keepdim=True)
         videos = self.item(self.embedding(codes).flatten(2))
-        _, last = self.sequence(videos, history.unsqueeze(0))
-        return self.head(last[0]).squeeze(-1)
+        outputs, _ = self.sequence(videos, history.unsqueeze(0))
+        item_rewards = self.head(outputs).squeeze(-1)
+        return item_rewards.mean(dim=1)

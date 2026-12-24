@@ -57,6 +57,7 @@ python3 -m onerec.v1.train \
   --train-file "$data/train.txt" \
   --validation-file "$data/validation.txt" \
   --output-dir "$one/v1/moe" --experts 4 --top-k 2
+echo '正在训练：OneRec V1 逐视频打分，按列表均值拟合会话奖励'
 python3 -m onerec.v1.reward.train \
   --train-file "$data/reward_train.txt" \
   --validation-file "$data/validation.txt" \
