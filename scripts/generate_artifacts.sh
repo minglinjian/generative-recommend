@@ -76,15 +76,15 @@ python3 -m onerec.v1.alignment.train \
 python3 -m onerec.v2.train --num-layers 2 --experts 4 --top-k 2 \
   --train-file "$data/train.txt" --validation-file "$data/validation.txt" \
   --output-dir "$one/v2/sft"
-python3 -m onerec.v2.reward.evaluate --checkpoint "$one/v2/sft/best.pt" \
-  --simulation-dir "$data" \
-  --catalog "$data/catalog.json" \
-  --output-dir "$one/v2/reward"
 python3 -m onerec.v2.alignment.train --checkpoint "$one/v2/sft/best.pt" \
   --validation-file "$data/validation.txt" \
-  --simulation-dir "$data" \
+  --train-file "$data/exposures.jsonl" \
   --catalog "$data/catalog.json" \
   --output-dir "$one/v2/alignment"
+# 可选诊断：核对 GBPO 所用的逐视频优势。
+python3 -m onerec.v2.reward.evaluate --train-file "$data/exposures.jsonl" \
+  --catalog "$data/catalog.json" \
+  --output-dir "$one/v2/reward"
 variants=(v1/dense v1/moe v1/alignment v2/sft v2/alignment)
 for variant in "${variants[@]}"; do
   python3 -m onerec.eval.evaluate \
@@ -106,7 +106,7 @@ python3 -m onerec.eval.benchmark \
 
 # 原始日志写入各模块 CLI 约定的目录，准备命令共用四个文件的默认路径。
 echo '正在生成：hstu/data'
-python3 -m hstu.data.synthetic --output-dir artifacts/hstu/shared/events --n-users 8 --n-items 32 --days 60
+python3 -m hstu.data.synthetic --output-dir artifacts/hstu/shared/events --n-users 8 --n-items 32 --days 40
 
 # 排序与 MTGR 的 history.jsonl 均记录按整轮成熟标签数汇总的各任务 BCE。
 echo '正在生成：hstu/ranking'
@@ -133,7 +133,7 @@ python3 -m hstu.retrieval.evaluate --checkpoint artifacts/hstu/retrieval/model/b
 
 # MTGR、DIN 和蒸馏共用窗口数据，准备时完成组窗和特征编码，模型直接消费批次。
 echo '正在生成：mtgr'
-python3 -m mtgr.data.synthetic --output-dir artifacts/mtgr/events --n-users 8 --n-items 32 --days 60
+python3 -m mtgr.data.synthetic --output-dir artifacts/mtgr/events --n-users 8 --n-items 32 --days 20
 python3 -m mtgr.data.prepare --output-dir artifacts/mtgr/data
 python3 -m common.sample_checks artifacts/mtgr/data
 python3 -m mtgr.train \

@@ -20,7 +20,7 @@
 |---|---|
 | 常规训练 | `--train-file`、`--validation-file` 和训练文件所在目录的 `config.txt`。TIGER 验证生成时还要 `--catalog` |
 | RQ-KMeans | 只拟合训练样本，读取训练文件和标准化配置 |
-| OneRec | 监督训练用 `train.txt`，奖励模型用 `reward_train.txt`。偏好对齐的动态候选和模拟曝光见 [OneRec 指南](../onerec/guide.md) |
+| OneRec | 监督训练用 `train.txt`，奖励模型用 `reward_train.txt`。偏好对齐的动态候选和历史曝光见 [OneRec 指南](../onerec/guide.md) |
 | 独立评估 | 指定权重和 `--test-file`。TIGER 和 HSTU 排序也可选择验证集，RQ-KMeans 同时报告验证和测试结果 |
 
 ### 离线样本检查

@@ -26,13 +26,10 @@ def generate_items(
         raise ValueError("数据模式必须为 clustered 或 gaussian")
     generator = torch.Generator().manual_seed(seed)
     if mode == 'clustered':
-        # 类别数和潜在空间不按码本容量设计，也不预先指定任何 SID。
-        centers = 2 * torch.randn(40, 24, generator=generator)
-        probabilities = torch.linspace(1., 3., 40)
-        labels = torch.multinomial(probabilities, n_items, replacement=True, generator=generator)
-        latent = centers[labels] + 0.7 * torch.randn(n_items, 24, generator=generator)
-        projection = torch.randn(24, input_dim, generator=generator) / (24 ** 0.5)
-        embeddings = latent @ projection + 0.1 * torch.randn(n_items, input_dim, generator=generator)
+        # 每个商品在所属类别的中心附近波动，类别与量化码本无关。
+        centers = torch.randn(min(40, n_items), input_dim, generator=generator)
+        labels = torch.randint(len(centers), (n_items,), generator=generator)
+        embeddings = centers[labels] + 0.2 * torch.randn(n_items, input_dim, generator=generator)
     else:
         embeddings = torch.randn(n_items, input_dim, generator=generator)
     return dict(embeddings=embeddings.float(), item_ids=torch.arange(n_items),

@@ -8,6 +8,7 @@ import torch
 from common.json_io import read_lines, write_lines
 from common.samples import Split
 from onerec.eval import evaluate, export
+from onerec.data.exposures import load_exposures
 from onerec.data.dataset import encode_lists, load_sessions
 from onerec.data.prepare import DEFAULT_MIN_REWARD, prepare
 from onerec.training.checkpoint import POLICY, REWARD, VERSION, restore
@@ -56,7 +57,7 @@ def test_pipeline(tmp_path, monkeypatch, capsys, request_data):
     exposure_file = directory / 'requests_train.txt'
     training_rows = load_sessions(exposure_file)
     size = len(training_rows[0]['target'])
-    # 监督、奖励与偏好训练使用独立文件，模拟曝光也不依赖清单。
+    # 各训练入口只读取准备好的输入文件。
     manifest = (directory / 'meta.txt').rename(tmp_path / 'simulation-meta.txt')
     shared = ['--catalog', catalog_file]
     common = ['--train-file', train_file, '--validation-file', validation, '--epochs', 1]
@@ -144,44 +145,61 @@ def test_pipeline(tmp_path, monkeypatch, capsys, request_data):
         torch.save(state, invalid)
         with pytest.raises(ValueError, match='架构'):
             restore(invalid, catalog)
-    simulation = [*shared, '--simulation-dir', directory]
     preview = tmp_path / 'preview'
-    with pytest.raises(ValueError, match='V2'):
-        run(check_rewards, *simulation, '--checkpoint', model / 'best.pt', '--output-dir', preview)
     with pytest.raises(ValueError, match='V1'):
         run(align, *options, '--checkpoint', v2 / 'best.pt')
     before = (v2 / 'best.pt').read_bytes()
-    run(check_rewards, *simulation, '--checkpoint', v2 / 'best.pt', '--output-dir', preview)
+    path = directory / 'exposures.jsonl'
+    offline = [*shared, '--train-file', path, '--batch-size', 4]
+    run(check_rewards, *offline, '--output-dir', preview)
+    rows = load_exposures(path, catalog)
+    assert [r['target'] for r in rows] == [r['target'] for r in training_rows]
+    assert [r['context'] for r in rows] == [r['context'] for r in training_rows]
+    first = read_lines(path)[0]
+    for index, change in enumerate([dict(old=[]), dict(old=[[0] * len(catalog.sizes)] * size),
+                   dict(dislikes=[]), dict(videos=[first['videos'][0]] * size),
+                   dict(timestamp=first['events'][0]['timestamp']), dict(catalog='错误目录')]):
+        invalid_log = tmp_path / f'invalid-{index}.jsonl'
+        write_lines(invalid_log, [{**first, **change}])
+        with pytest.raises(ValueError, match='历史曝光'):
+            load_exposures(invalid_log, catalog)
+
     assert before == (v2 / 'best.pt').read_bytes()
-    run(gbpo, *simulation, '--validation-file', validation, '--checkpoint', v2 / 'best.pt', '--output-dir', policy, '--updates', 2, '--epochs', 3)
+    run(gbpo, *offline, '--validation-file', validation, '--checkpoint', v2 / 'best.pt', '--output-dir', policy, '--updates', 2, '--epochs', 3)
     trained = restore(policy / 'best.pt', catalog)
     assert isinstance(trained, OneRecV2)
     assert torch.equal(trained.blocks[0].ffn.bias, torch.load(
         policy / 'best.pt', weights_only=True)['model_state']['blocks.0.ffn.bias'])
-    exposures = read_lines(policy / 'exposures-1.jsonl')
-    assert exposures == read_lines(preview / 'exposures.jsonl')
+    exposures = read_lines(preview / 'exposures.jsonl')
+    assert [r['videos'] for r in exposures] == [r['videos'] for r in rows]
     counts = json.loads((preview / 'evaluation.json').read_text())
     values = [v for row in exposures for v in row['advantages']]
-    assert counts == dict(users=len(exposures), videos=len(values), positive=values.count(1),
+    assert counts == dict(users=4, videos=len(values), positive=values.count(1),
                           negative=values.count(-1), neutral=values.count(0))
     rules = read_lines(manifest)[0]['metadata']['rules']
     sessions = read_lines(directory / 'sessions.txt')
-    assert len(exposures) == 4
-    for row in exposures:
-        history = [v['item_id'] for r in sessions if r['user_id'] == row['user_id']
-                   and r['mature_at'] <= rules['cutoffs'][0]
-                   for v in r['videos'] if v['watch'] >= rules['skip_seconds']]
-        assert row['history'] == history[-trained.config['max_history']:]
-        assert len(row['old']) == len(row['videos']) == size
+    assert len(exposures) == len(training_rows) == 12
+    raw = {r['session_id']: r for r in sessions}
+    for row, request in zip(read_lines(path), training_rows):
+        session = raw[request['session_id']]
+        assert session['mature_at'] <= rules['cutoffs'][0]
+        assert all(e['mature_at'] <= session['timestamp'] for e in row['events'])
+        for key in ('videos', 'old', 'dislikes'):
+            assert row[key] == session[key]
+        remaining = set(ids)
+        for video, probabilities in zip(row['videos'], row['old']):
+            item = video['item_id']
+            # 两个视频共享一个原始码，抽走一个后消歧概率也要随之改变。
+            count = sum(catalog.item_to_sid[i][:-1] == catalog.item_to_sid[item][:-1] for i in remaining)
+            assert probabilities == pytest.approx([count / len(remaining), 1 / count])
+            remaining.remove(item)
     rounds = read_lines(policy / 'history.jsonl')
     # 小批量分位数可能并列。没有有效优势的批次不得触发 AdamW 或路由偏置更新。
-    assert any(r['updates'] for r in rounds)
+    active = sum(any(v for row in exposures[i:i + 4] for v in row['advantages']) for i in range(0, 12, 4))
+    assert active > 0
     for record in rounds:
-        assert record['updates'] == (2 if record['positive'] + record['negative'] else 0)
-    for first, second in zip(exposures, read_lines(policy / 'exposures-2.jsonl')):
-        assert second['context']['timestamp'] > first['context']['timestamp']
-        recent = second['context']['short'][-size:]
-        assert [e['item_id'] for e in recent] == [v['item_id'] for v in first['videos']]
+        assert record['updates'] == 2 * active
+        assert (record['positive'], record['negative']) == (counts['positive'], counts['negative'])
     run(export, '--catalog', catalog_file, '--checkpoint', policy / 'best.pt',
         '--request', directory / 'request.txt')
     row = load_sessions(directory / f'{Split.TEST}.txt')[0]
@@ -223,3 +241,34 @@ def test_evaluation_rejects_mismatched_items(tmp_path):
     write_lines(items, [dict(item_id=i, embedding=[1., 0.]) for i in (10, 30)])
     with pytest.raises(ValueError, match='商品向量与目录不一致'):
         evaluate.load_evaluation_data(catalog, tmp_path / 'test.txt', items)
+
+
+def test_import_policy_feedback(tmp_path, request_data):
+    """外部会话的历史概率按原值保留，缺少部分记录时拒绝生成日志。"""
+    catalog, _, profile, events = request_data
+    catalog.save(tmp_path / 'catalog.json')
+    write_lines(tmp_path / 'items.txt', [dict(item_id=i, embedding=[1., i / 50]) for i in catalog.item_ids])
+    sessions = []
+    for i, event in enumerate(events):
+        video = event.copy()
+        sessions.append(dict(user_id=profile['user_id'], session_id=i, timestamp=video.pop('timestamp'),
+                             mature_at=video.pop('mature_at'), videos=[video]))
+    for session in sessions[1:4]:
+        session.update(old=[[0.3, 0.6]], dislikes=[False])
+
+    def build(name):
+        write_lines(tmp_path / name, sessions)
+        prepare(tmp_path / 'prepared', tmp_path / 'catalog.json', tmp_path / 'items.txt',
+                source=tmp_path / name, cutoffs=[160, 200, 240], session_size=1, min_reward=0)
+
+    sessions[1].pop('dislikes')
+    with pytest.raises(ValueError, match='同时提供'):
+        build('partial.txt')
+    sessions[1].pop('old')
+    with pytest.raises(ValueError, match='全部提供'):
+        build('missing.txt')
+    sessions[1].update(old=[[0.2, 0.4]], dislikes=[True])
+    build('complete.txt')
+    logs = load_exposures(tmp_path / 'prepared/exposures.jsonl', catalog)
+    assert [r['old'] for r in logs] == [r['old'] for r in sessions[1:4]]
+    assert [r['dislikes'] for r in logs] == [[True], [False], [False]]

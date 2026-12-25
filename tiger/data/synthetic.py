@@ -19,7 +19,7 @@ def generate_sequences(
     max_length: int = 50,
     seed: int = 42,
 ) -> UserHistories:
-    """从连续向量的相似度、流行度和用户兴趣中采样有序交互。
+    """每位用户随机选一件偏好商品，按内容相似度抽取交互序列。
 
     :param embeddings: 每行一件商品的连续特征矩阵 [N,D]。
     :param item_ids: 商品库中的外部商品 ID。
@@ -40,26 +40,16 @@ def generate_sequences(
     if not 0 <= seed < 2**32:
         raise ValueError('随机种子必须位于 0 到 2^32-1')
     generator = torch.Generator().manual_seed(seed)
-    x = embeddings.detach().cpu().float()
-    # 内容相似性定义兴趣，而不是对 SID 或下一 Item 预设确定性规则。
-    features = F.normalize(x - x.mean(0), dim=1)
-    ids = item_ids.cpu().tolist()
-    popularity = torch.randn(len(ids), generator=generator).clamp(-2, 2)
+    features = F.normalize(embeddings.detach().cpu().float(), dim=1)
+    ids = item_ids.cpu()
     sequences = {}
     for user in range(n_users):
-        anchors = torch.randint(len(ids), (3,), generator=generator)
-        preference = F.normalize(features[anchors].mean(0), dim=0)
-        long_term = features @ preference
-        current = features[anchors[0]]
+        anchor = torch.randint(len(ids), (), generator=generator)
+        # 将余弦相似度平移为非负权重，允许重复交互。
+        weights = (1 + features @ features[anchor]).clamp_min(0)
         length = int(torch.randint(min_length, max_length + 1, (), generator=generator))
-        history = []
-        for _ in range(length):
-            logits = 3.0 * long_term + 2.0 * (features @ current) + 0.5 * popularity
-            probabilities = 0.9 * logits.softmax(0) + 0.1 / len(ids)
-            selected = int(torch.multinomial(probabilities, 1, generator=generator))
-            history.append(ids[selected])
-            current = F.normalize(0.6 * current + 0.4 * features[selected], dim=0)
-        sequences[user] = history
+        indices = torch.multinomial(weights, length, replacement=True, generator=generator)
+        sequences[user] = ids[indices].tolist()
     return sequences
 
 

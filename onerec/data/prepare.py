@@ -17,8 +17,9 @@ from tiger.data.dataset import encode_target
 from tiger.data.schema import TargetExample
 
 from .dataset import build_sample, decoder_batch, encode_lists
+from .exposures import validate_policy
 from .schema import (
-    REQUESTS_FILE, REWARD_FILE, TIGER_FILE, SIMULATOR_FILE, TASK,
+    REQUESTS_FILE, REWARD_FILE, TIGER_FILE, EXPOSURES_FILE, TASK,
     FeatureConfig, LONG_LIMIT, RewardWeights, SHORT_LIMIT, Session, USERS_FILE, validate_profile,
 )
 from .sessions import WEIGHTS, SessionRules
@@ -106,7 +107,7 @@ def prepare(
         integer(users, '用户数', 1)
         integer(sessions, '每用户会话数', 4)
         user_rows = simulate_profiles(users, seed)
-        rows, cutoffs = simulate(products, user_rows, sessions, session_size, seed)
+        rows, cutoffs = simulate(item_catalog, user_rows, sessions, session_size, seed, skip_seconds)
         simulation = dict(users=users, sessions=sessions, seed=seed)
     else:
         if cutoffs is None:
@@ -134,6 +135,8 @@ def prepare(
     if not 0 <= min_reward <= 1:
         raise ValueError('监督奖励阈值须位于 [0,1]')
     examples: dict[str, list[JsonRow]] = {split: [] for split in Split.ALL}
+    sessions_by_id = {r['session_id']: r for r in rows}
+    exposures = []
     requests = []
     rewards = []
     single_targets: list[TargetExample] = []
@@ -149,6 +152,16 @@ def prepare(
             # 奖励模型及偏好采样使用全部曝光，监督训练只使用高奖励会话。
             reward = dict(**encoded, codes=codes[0].tolist(), reward=row['reward'])
             if split == Split.TRAIN:
+                session = sessions_by_id[target['session_id']]
+                if 'old' in session or 'dislikes' in session:
+                    if 'old' not in session or 'dislikes' not in session:
+                        raise ValueError('GBPO 需要同时提供历史概率和点踩记录')
+                    validate_policy(session['videos'], session['dislikes'], session['old'],
+                                    session_size, len(item_catalog.sizes))
+                    exposures.append(dict(catalog=item_catalog.fingerprint, windows=windows,
+                                          profile=by_user[user], timestamp=target['timestamp'],
+                                          events=sequences[user][:target['history_end']],
+                                          videos=session['videos'], dislikes=session['dislikes'], old=session['old']))
                 requests.append(row)
                 rewards.append(reward)
                 if row['reward'] < min_reward:
@@ -164,12 +177,8 @@ def prepare(
                     windows=windows, rules=asdict(rules), simulation=simulation, catalog=item_catalog.fingerprint,
                     sessions=fingerprint(rows), items=fingerprint(features))
 
-    # 模拟器从训练截止时的成熟反馈开始演进，不接触留出期曝光。
-    initial = []
-    if simulation:
-        initial = [dict(profile=by_user[user], events=[e for e in events if e['mature_at'] <= rules.cutoffs[0]])
-                   for user, events in sorted(sequences.items())]
-        metadata['simulator'] = fingerprint(initial)
+    if exposures and len(exposures) != len(requests):
+        raise ValueError('用于 GBPO 的训练会话须全部提供历史概率和点踩记录')
 
     def assets(directory: Path) -> None:
         """在同一准备目录中保存语义目录、原始会话和商品特征。
@@ -181,8 +190,8 @@ def prepare(
         write_lines(directory / TIGER_FILE, single_targets)
         item_catalog.save(directory / 'catalog.json')
         write_lines(directory / USERS_FILE, user_rows)
-        if initial:
-            write_lines(directory / SIMULATOR_FILE, initial)
+        if exposures:
+            write_lines(directory / EXPOSURES_FILE, exposures)
         if splits[Split.TEST]:
             first = splits[Split.TEST][0]
             user = first['user_id']
@@ -194,8 +203,7 @@ def prepare(
 
     config = dict(windows=windows, max_history=max_history, session_size=session_size,
                   vocab_size=item_catalog.vocabulary.size, sid_length=len(item_catalog.sizes),
-                  catalog=item_catalog.fingerprint, simulation_seed=seed if simulation else None,
-                  train_end=rules.cutoffs[0])
+                  catalog=item_catalog.fingerprint)
     return save_samples(output_dir, TASK, examples, metadata, assets, input_config=config)
 
 

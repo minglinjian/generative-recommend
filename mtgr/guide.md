@@ -23,7 +23,7 @@ python3 -m mtgr.export --checkpoint artifacts/mtgr/model/best.pt \
 
 ```bash
 python3 -m mtgr.data.synthetic --output-dir artifacts/mtgr/events --n-users 8 \
-  --n-items 32 --days 60
+  --n-items 32 --days 20
 python3 -m mtgr.data.prepare \
   --items artifacts/mtgr/events/items.txt \
   --requests artifacts/mtgr/events/requests.txt \

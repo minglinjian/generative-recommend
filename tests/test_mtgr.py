@@ -29,6 +29,24 @@ from mtgr.train import train
 from mtgr.schema import TokenGroup
 
 
+def test_daily_requests_and_delayed_feedback(tmp_path):
+    """同日两次请求共用窗口，反馈只能来自已曝光的商品。"""
+    meta = generate(tmp_path, n_users=1, n_items=8, days=20)
+    requests = read_lines(tmp_path / 'requests.txt')
+    assert len(requests) == 40
+    for first, second in zip(requests[::2], requests[1::2]):
+        assert first['timestamp'] // 86400 == second['timestamp'] // 86400
+        assert first['timestamp'] < second['timestamp']
+    feedback = read_lines(tmp_path / 'feedback.txt')
+    for event in feedback:
+        request = requests[event['request_id']]
+        assert event['item_id'] in request['candidates']
+        assert 0 < event['timestamp'] - request['timestamp'] <= meta['windows'][event['action']]
+        assert event['timestamp'] <= meta['observed_until']
+    assert any(e['request_id'] % 2 == 0 and e['timestamp'] < requests[e['request_id'] + 1]['timestamp']
+               for e in feedback)
+
+
 @pytest.fixture
 def prepared(tmp_path):
     """两个请求共享窗口；反馈延迟、重复曝光、空历史及跨切分均真实存在。"""

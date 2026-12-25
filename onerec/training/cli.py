@@ -5,10 +5,12 @@ from pathlib import Path
 
 from common.samples import Split
 from onerec import V1, V2
+from onerec.data.schema import EXPOSURES_FILE
 
 DEFAULT_SEED = 42
 ROOT = Path('artifacts/onerec')
 DATA = ROOT / 'shared/data'
+EXPOSURES = DATA / EXPOSURES_FILE
 V2_SFT = ROOT / V2 / 'sft/best.pt'
 DENSE = ROOT / V1 / 'dense/best.pt'
 MOE = ROOT / V1 / 'moe/best.pt'
@@ -86,18 +88,16 @@ def add_model_dimensions(parser: ArgumentParser) -> None:
     parser.add_argument('--d-model', type=int, default=32, help='模型隐藏维度')
 
 
-def training_parser(description: str, *, offline: bool = True,
+def training_parser(description: str, *, train_file: Path = DATA / f'{Split.TRAIN}.txt',
                     output_help: str = '保存最优权重、训练记录和摘要的目录') -> ArgumentParser:
     """创建含数据路径、输出目录和优化参数的会话训练解析器。
 
     :param description: 命令行帮助页中的用途说明。
-    :param offline: 是否从训练文件读取曝光，在线模拟只读取验证文件。
+    :param train_file: 训练样本的默认路径。
     :param output_help: 可选，帮助页中对输出目录用途的说明。
     """
     parser = parser_for(description)
-    if offline:
-        parser.add_argument('--train-file', type=Path, default=DATA / f'{Split.TRAIN}.txt',
-                            help='已编码的训练样本')
+    parser.add_argument('--train-file', type=Path, default=train_file, help='训练样本路径')
     parser.add_argument('--validation-file', type=Path, default=DATA / f'{Split.VALIDATION}.txt',
                         help='验证请求，用于每轮评估和选择最优模型')
     parser.add_argument('--output-dir', required=True, type=Path, default=argparse.SUPPRESS,

@@ -9,7 +9,6 @@ from onerec.modules.generation import Generator
 from onerec.v1.model import OneRecV1
 from onerec.reward.model import RewardModel
 from onerec.v2.model import OneRecV2
-from onerec.training.policy import sample
 
 
 def test_exposure_boundary_and_dynamic_profile(request_data):
@@ -98,9 +97,6 @@ def test_context_mask_gradients_and_replay(request_data, family):
     replay = [dict(row, target=group[0]['items']) for row, group in zip(rows, choices)]
     actual = model.log_probability(*batch(catalog, replay))
     torch.testing.assert_close(actual, torch.tensor([g[0]['score'] for g in choices]))
-    if family is OneRecV2:
-        exposure = sample(generator, contexts)
-        torch.testing.assert_close(exposure.probabilities(model), exposure.old)
 
 
 @pytest.mark.parametrize('channel', ['profile', 'short', 'long'])
@@ -147,6 +143,7 @@ def test_imported_profile_and_future_exclusion(tmp_path, request_data):
     directory = tmp_path / 'data'
     prepare(directory, tmp_path / 'catalog.json', tmp_path / 'items.txt', source=tmp_path / 'events.txt',
             profiles=tmp_path / 'profiles.txt', session_size=1, min_reward=0, cutoffs=[160, 200, 240], **windows)
+    assert not (directory / 'exposures.jsonl').exists()
     train_file = directory / 'requests_train.txt'
     examples = load_sessions(train_file)
     first = examples[0]

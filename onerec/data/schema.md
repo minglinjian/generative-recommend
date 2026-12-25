@@ -22,6 +22,7 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 
 | 其他训练文件 | 内容和用途 |
 |---|---|
+| `exposures.jsonl` | 有效训练会话的完整历史、展示视频、反馈和历史概率，供 V2 对齐使用 |
 | `reward_train.txt` | 有效训练会话的编码特征、`codes` 和 `reward`，用于奖励预测 |
 | `requests_train.txt` | 有效训练请求的历史、上下文和曝光信息，供 V1 按当前策略生成偏好对 |
 | `tiger_train.txt` | 每个达标会话按目标商品展开，每件一行，用于单商品对照 |
@@ -40,7 +41,7 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 | `relevance` | 浮点数数组 | 每项在 0 到 1 之间，位置与 `target` 一一对应。正分项用于计算召回率等指标，分值用于计算 NDCG |
 | `reward` | 浮点数 | 所有逐项分数的算术平均值。生成模型的监督训练和对齐阶段的 NTP 默认筛选奖励至少为 0.4 的样本。奖励模型用全部训练样本预测这个值，偏好对齐从有效训练请求生成候选 |
 
-## 用户画像与模拟状态
+## 用户画像
 
 `users.txt` 每个用户一行。导入日志时可用 `--profiles` 指定同格式文件，用户集合须与会话一致且 ID 唯一。未提供画像时，用户 ID 从日志提取，缺失的类别使用 0。静态属性应在首次曝光时已知，不能用全期统计回填。
 
@@ -48,11 +49,9 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 {"user_id":7,"age_group":3,"gender":1,"city_level":2,"device_type":1,"register_timestamp":0}
 ```
 
-年龄段、性别、城市等级和设备类别是教学用类别编号，分别从 1 编到 6、2、5、3。注册时间与曝光使用同一秒级时间轴，模拟起点为 0，负值表示更早注册。注册天数和活跃度在请求时计算。模拟用户的长期兴趣混合个人兴趣和年龄组随机方向，不代表真实人群特征。
+年龄段、性别、城市等级和设备类别是教学用类别编号，分别从 1 编到 6、2、5、3。注册时间与曝光使用同一秒级时间轴，模拟起点为 0，负值表示更早注册。注册天数和活跃度在请求时计算。
 
-以默认生成的 `artifacts/onerec/shared/data/train.txt` 第一条请求为例，用户 0 的年龄段、性别、城市等级和设备类别为 `[1, 2, 2, 2]`。请求时已注册 963 天，之前有 5 次有效观看。[画像组装代码](dataset.py) 将两项分别分到第 6 桶和第 3 桶。按模型字段顺序拼接后，这条请求对应的 `source.profile` 行是 `[1, 2, 2, 2, 6, 3]`。
-
-`simulator.txt` 仅在模拟数据中生成，每行保存一位用户的静态画像 `profile` 和训练截止时已成熟的曝光 `events`。V2 模拟器用它初始化用户。监督训练直接读取样本中的上下文。
+默认生成的 `artifacts/onerec/shared/data/train.txt` 第一条样本来自用户 1。[画像组装代码](dataset.py) 将年龄段、性别、城市等级、设备类别、注册天数分桶和活跃度分桶依次拼成 `[2, 1, 2, 3, 5, 3]`。
 
 短期窗口包含快速跳过。长期窗口先排除整段短期曝光，再筛选观看达到阈值或点赞的记录。两路按事件互斥，允许同一视频在不同时间重复出现。
 
@@ -76,7 +75,7 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 | `FeatureConfig` | 长短期窗口上限与跳过阈值，准备样本与模型位置表共用同一配置 |
 | `FeatureBatch` | 模型接收用户 ID、画像、短期曝光和长期行为。 |
 
-[validate_profile](schema.py) 在准备时校验画像类别范围与注册时间；[behavior_fields](schema.py) 把一次成熟反馈转为各行为特征的分桶索引，取值从 1 开始。短长期窗口的分桶规则见上文"用户画像与模拟状态"。
+[validate_profile](schema.py) 在准备时校验画像类别范围与注册时间；[behavior_fields](schema.py) 把一次成熟反馈转为各行为特征的分桶索引，取值从 1 开始。短长期窗口的分桶规则见上文"用户画像"。
 
 ## 原始会话与切分规则
 
@@ -103,7 +102,7 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 | `videos[].watch` | 非负整数 | 实际观看秒数，不超过视频总时长 |
 | `videos[].liked` | 布尔值 | 是否点赞 |
 
-[逐项打分代码](sessions.py) 对观看时长、观看比例、点赞和未跳过四项做加权平均。默认权重依次为 0.35、0.35、0.2、0.1。例如视频 145 时长 33 秒，观看 22 秒，未点赞，达到未跳过阈值。它的分数为 `0.35 × (22 / 60) + 0.35 × (22 / 33) + 0.2 × 0 + 0.1 × 1 ≈ 0.4617`。时长项最多计 1，自定义权重时加权和还要除以权重总和。
+[逐项打分代码](sessions.py) 对观看时长、观看比例、点赞和未跳过四项做加权平均。默认权重依次为 0.35、0.35、0.2、0.1。例如首屏视频 145 时长 82 秒，观看 67 秒，已点赞，达到未跳过阈值。它的分数为 `0.35 × 1 + 0.35 × (67 / 82) + 0.2 × 1 + 0.1 × 1 ≈ 0.9360`。时长项最多计 1，自定义权重时加权和还要除以权重总和。
 
 ## items.txt 与 catalog.json
 
@@ -111,12 +110,12 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 
 | 文件 | 字段 | 含义 |
 |---|---|---|
-| `items.txt` | `item_id`、`embedding` | 每行一个整数 ID 和一个等维数值向量。模拟曝光和评估列表多样性会用到向量 |
+| `items.txt` | `item_id`、`embedding` | 每行一个整数 ID 和一个等维数值向量。评估列表多样性时使用向量 |
 | `catalog.json` | `item_ids`、`codes` | 第 i 个商品 ID 对应第 i 组原始量化码 |
 | `catalog.json` | `sizes` | 各层码本容量，原始码每一位从 0 开始，小于对应容量 |
 | `catalog.json` | `version`、`fingerprint` | 目录格式版本和映射内容指纹，用于检查目录与权重是否匹配 |
 
-例如视频 145 的原始码是 `[3, 2, 2]`。[语义目录](../../semantic_ids/README.md) 为原始码相同的视频按 ID 升序追加消歧位，得到 `[3, 2, 2, 6]`。词表再将其编码为模型使用的 token ID `[6, 9, 13, 21]`。[列表编码](dataset.py) 在准备时生成已编码样本，[批次组装](../features/batching.py) 在训练时将样本转为张量并补齐，模型把历史送入编码器、把右移目标送入解码器。
+例如视频 145 的原始码是 `[1, 1, 1]`。[语义目录](../../semantic_ids/README.md) 为原始码相同的视频按 ID 升序追加消歧位，得到 `[1, 1, 1, 6]`。词表再将其编码为模型使用的 token ID `[4, 8, 12, 21]`。[列表编码](dataset.py) 在准备时生成已编码样本，[批次组装](../features/batching.py) 在训练时将样本转为张量并补齐，模型把历史送入编码器、把右移目标送入解码器。
 
 ## meta.txt
 
@@ -125,15 +124,34 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 | 字段 | 含义 |
 |---|---|
 | `version`、`task` | 样本协议版本和任务标识，本模块任务为 `onerec_context` |
-| `counts`、`fingerprints` | 按切分记录样本条数和内容指纹。默认训练、验证、测试分别为 667、32、32 条。奖励模型另有 800 条全量训练曝光 |
+| `counts`、`fingerprints` | 按切分记录样本条数和内容指纹。默认训练、验证、测试分别为 565、32、32 条。奖励模型与 GBPO 使用全部 800 条有效训练曝光 |
 | `metadata.users`、`metadata.windows` | 用户画像指纹、长短期窗口上限与跳过阈值 |
 | `metadata.rules.size`、`cutoffs` | 每次展示的视频数和三个切分依次结束的时间（秒） |
 | `metadata.rules.weights` | `watch`、`completion`、`like`、`skip` 的权重，其中 `skip` 对未跳过的视频加分 |
 | `metadata.rules.duration_cap`、`skip_seconds` | 观看时长归一化上限和未跳过阈值（秒） |
 | `metadata.simulation` | 模拟用户数 `users`、每人请求数 `sessions` 和随机种子 `seed`，导入日志时为 `null` |
 | `metadata.catalog`、`sessions`、`items` | 语义目录、原始会话和商品向量的内容指纹 |
-| `metadata.storage`、`metadata.max_history`、`metadata.simulator` | 样本存储格式、商品历史上限和可选的模拟初始状态指纹 |
+| `metadata.storage`、`metadata.max_history` | 样本存储格式、商品历史上限 |
 
 ## 对齐阶段的 pairs_*.txt
 
 V1 每轮对齐在 `v1/alignment/` 下保存一个文件，例如 `pairs_1.txt`。一行对应一个请求的两份候选列表，列表顺序保存在 `chosen` 和 `rejected` 中。每行的 `session_id` 关联训练请求，`history` 是商品历史，`context` 保存本次请求的画像分桶和两段曝光，供当前策略和参考策略重放。生成模型为同一历史给出多个候选列表，奖励模型选出预测分最高的 `chosen` 和最低的 `rejected`。两者的预测分分别是 `chosen_reward` 和 `rejected_reward`，与原始曝光的实测反馈分开记录。只有分差 `margin` 大于 `--min-margin` 的样本才参与 DPO。NTP 独立读取通过奖励阈值的训练会话，目标为原始 `target`。
+
+## V2 历史曝光日志
+
+[随机示例](synthetic.py)每屏从目录中随机抽取不重复的视频，随机生成观看时长、点赞和点踩，用于验证流程。每个 SID 码位的历史概率等于该分支剩余视频数除以当前前缀下的剩余视频数。各码位概率相乘等于从剩余视频中抽中这件商品的概率。
+
+导入 `sessions.txt` 时，为全部有效训练会话同时提供与 `videos` 并列的 `old` 和 `dislikes`，准备命令就会写出下述日志。省略这两项仍可训练 SFT 和 V1。
+
+`artifacts/onerec/shared/data/exposures.jsonl` 每行记录一次训练期曝光。真实日志按下表整理后，直接作为奖励评估和 GBPO 的 `--train-file`。只纳入反馈已成熟的训练记录，验证和测试曝光不得进入训练集。
+
+| 字段 | 约束 |
+|---|---|
+| `catalog` | 历史策略使用的商品目录指纹，与当前目录的 `Catalog.fingerprint` 一致 |
+| `windows` | 与模型一致的 `short_limit`、`long_limit`、`skip_seconds` |
+| `profile`、`timestamp`、`events` | 与推理请求相同，包含用户画像、请求秒数和按时间排列的非空历史。历史反馈须在请求前成熟，分位数使用完整历史 |
+| `videos` | 实际展示顺序，每项包含 `item_id`、`duration`、`watch`、`liked`，屏内商品不重复，每屏长度与模型一致 |
+| `dislikes` | 与视频逐项对应的布尔点踩标记 |
+| `old` | 二维数组，按视频和 SID 码位记录历史策略选中该码字的条件概率，取值在 (0, 1] 内，包含消歧码，不含 BOS |
+
+历史策略须按同一目录的合法前缀树归一化，只排除本屏已选商品。采用其他候选过滤规则、缺少逐码位概率或只有整屏分数的日志无法直接使用。不要用待训练模型补算历史概率。

@@ -42,7 +42,7 @@ python3 -m onerec.data.prepare \
 ## 分别训练
 
 - [V1](v1/guide.md#v1-监督训练与-ipa) 依次训练 Dense、MoE、奖励模型和 IPA 对齐模型。
-- [V2](v2/guide.md#2-监督训练) 训练监督模型，检查模拟奖励，再执行 GBPO 对齐。
+- [V2](v2/guide.md#2-监督训练) 训练监督模型，再用同一批曝光执行 GBPO 对齐。
 
 ## 多模型对照
 
@@ -76,11 +76,11 @@ python3 -m onerec.eval.benchmark \
 
 默认测试集只有 32 次请求。先比较 `dense` 和 `moe`，再比较 `moe` 和 `alignment`，把专家网络与偏好学习的影响分开看。
 
-比较 `v2` 和 `gbpo` 可以观察模拟曝光对齐前后的变化。
+比较 `v2` 和 `gbpo` 可以观察历史曝光对齐前后的变化。
 
 ## 接入自己的会话
 
-V2 的 GBPO 对齐依赖内置模拟器，无法直接使用自有日志。
+要同时准备 V2 的 GBPO 输入，请为每条有效训练会话提供 `old` 和 `dislikes`，详见[逐视频曝光日志](data/schema.md#v2-历史曝光日志)。
 
 按[原始会话格式和切分规则](data/schema.md#原始会话与切分规则)准备日志和配套的商品向量、目录。在第 1 步的会话准备命令中，用 `--source` 指定日志路径，`--session-size` 指定每行展示的视频数，`--cutoffs` 依次传入训练、验证和测试的结束时间。
 

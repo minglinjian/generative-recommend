@@ -16,7 +16,7 @@
 
 ```bash
 python3 -m hstu.data.synthetic --output-dir artifacts/hstu/shared/events --n-users 8 \
-  --n-items 32 --days 60
+  --n-items 32 --days 40
 ```
 
 默认种子为 42。输出目录必须为空或不存在，生成后应包含 `items.txt`、`requests.txt`、`feedback.txt` 和 `meta.txt`。

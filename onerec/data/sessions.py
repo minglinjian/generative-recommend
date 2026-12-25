@@ -33,6 +33,13 @@ class SessionRules:
                              self.duration_cap, self.skip_seconds)
 
 
+def validate_video(video: VideoFeedback) -> None:
+    duration = integer(video['duration'], '视频时长', 1)
+    watch = integer(video['watch'], '播放时长', 0)
+    if watch > duration or type(video['liked']) is not bool:
+        raise ValueError('播放时长超限或点赞字段无效')
+
+
 def relevance(video: VideoFeedback, weights: RewardWeights, duration_cap: int, skip_seconds: int) -> float:
     """将观看时长、完成比例、点赞和未跳过信号合成单个视频的相关性。
 
@@ -43,10 +50,8 @@ def relevance(video: VideoFeedback, weights: RewardWeights, duration_cap: int, s
     :return: 按权重总和归一化的分数，有效输入下取值在 [0,1]。
     :raises ValueError: 播放时长超过视频时长、时长字段无效或点赞标记不是布尔值。
     """
-    duration = integer(video['duration'], '视频时长', 1)
-    watch = integer(video['watch'], '播放时长', 0)
-    if watch > duration or type(video['liked']) is not bool:
-        raise ValueError('播放时长超限或点赞字段无效')
+    validate_video(video)
+    duration, watch = video['duration'], video['watch']
     # 时长截断后归一化，跳过项使用未跳过得分，确保总奖励位于 [0, 1]。
     signals: dict[str, float] = dict(
         watch=min(watch / duration_cap, 1),

@@ -1,6 +1,6 @@
 # OneRec 列表生成原理
 
-[模块首页](README.md) · [会话数据](data/schema.md) · [V1 偏好学习](v1/theory.md) · [V2 模拟曝光](v2/theory.md)
+[模块首页](README.md) · [会话数据](data/schema.md) · [V1 偏好学习](v1/theory.md) · [V2 离线对齐](v2/theory.md)
 
 假设用户按顺序看过 A、B、C，下一屏要展示三条视频。模型给出了两份候选。
 

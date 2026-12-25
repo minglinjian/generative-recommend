@@ -1,10 +1,8 @@
-"""独立于模型的多行为曝光模拟：偏好、短期兴趣、随机探索和延迟反馈。"""
-import math
-from collections.abc import Mapping
+"""随机曝光与延迟反馈，供排序和召回流程验证。"""
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from random import Random
 from typing import Optional
-
-import numpy as np
 
 from common.cli import parser_for
 from common.json_io import write_lines
@@ -16,6 +14,15 @@ from hstu.data.events import DEFAULT_WINDOWS
 from hstu.data.schema import EventMetadata, Exposure, LoggedEvent
 
 DAY = 86400
+ORIGIN = 1699920000  # UTC 零点，确保日内请求落入同一个自然日。
+# 三种行为独立采样，保留点击多、购买少的差异。
+RATES = dict(click=0.4, favorite=0.2, purchase=0.1)
+
+
+def make_items(n_items: int) -> list[dict[str, int]]:
+    """按商品编号轮流分配六个模拟类别。"""
+    integer(n_items, 'Item 数', 1)
+    return [dict(item_id=i, category=i % 6) for i in range(n_items)]
 
 
 def generate(
@@ -27,70 +34,66 @@ def generate(
     seed: int = 42,
     windows: Optional[Mapping[str, int]] = None,
 ) -> EventMetadata:
-    """构造多用户曝光与延迟反馈，写入四份 TXT 并返回元信息字典。
+    """每天每用户一次请求，候选全部曝光，反馈延迟不超过各自的观察窗口。"""
+    integer(days, '天数', 40)
+    windows = DEFAULT_WINDOWS if windows is None else windows
+    return generate_log(output_dir, make_items(n_items), n_users, days, candidates, seed, windows,
+                        requests_per_day=1)
 
-    n_users/n_items/days/candidates 控制规模，每天每用户一个请求，候选全部曝光。
-    seed 固定模拟随机性；windows 是三目标观察秒数，None 使用默认窗口。
-    隐含偏好决定各行为概率，行为独立采样，超过日志结束时刻的反馈不写入。
-    output_dir 必须为空；生成规则不读取 SID 或 HSTU 参数，仅用于工程验证。
 
-    :param output_dir: 写入本次产物的目录，须不存在或为空。
-    :param n_users: 可选，模拟用户数。
-    :param n_items: 可选，模拟商品库的商品数量。
-    :param days: 可选，模拟曝光的天数。
-    :param candidates: 可选，每次请求同时曝光的不同商品数。
-    :param seed: 可选，控制随机初始化或抽样顺序的种子。
-    :param windows: 可选，从反馈行为到观察窗口秒数的映射。
-    """
-    for name, value in [('用户数', n_users), ('Item 数', n_items), ('天数', days), ('候选数', candidates)]:
+def generate_log(
+    output_dir: FilePath,
+    items: Sequence[Mapping[str, object]],
+    n_users: int,
+    days: int,
+    candidates: int,
+    seed: int,
+    windows: Mapping[str, int],
+    requests_per_day: int,
+) -> EventMetadata:
+    """在等长时段内各曝光一次，按实际时间写入日志，截断观察期后的反馈。"""
+    n_items = len(items)
+    for name, value in [('用户数', n_users), ('候选数', candidates)]:
         integer(value, name, 1)
     integer(seed, '种子', 0)
-    if candidates > n_items or days < 40:
-        raise ValueError('候选数不能超过 Item 数，模拟天数至少为 40')
-    windows = dict(DEFAULT_WINDOWS if windows is None else windows)
+    if candidates > n_items:
+        raise ValueError('候选数不能超过 Item 数')
     if set(windows) != set(ACTIONS):
         raise ValueError('必须配置三种目标窗口')
     for action in ACTIONS:
         integer(windows[action], '观察窗口', 1)
-    if max(windows.values()) >= int(days * .2) * DAY:
+    steps = days * requests_per_day
+    interval = DAY // requests_per_day
+    if max(windows.values()) >= (steps // 5) * interval:
         raise ValueError('测试时间段必须长于最大观察窗口')
-    rng = np.random.default_rng(seed)
-    categories = min(6, n_items)
-    item_categories = rng.integers(0, categories, size=n_items)
-    appeal = rng.normal(0, .6, n_items)
-    preferences = rng.normal(0, 1, (n_users, categories))
-    base = 1700000000
-    end = base + days * DAY
+    rng = Random(seed)
+    end = ORIGIN + days * DAY
     meta: EventMetadata = dict(
         version=1,
-        windows=windows,
-        train_end=base + int(days * 0.6) * DAY,
-        validation_end=base + int(days * 0.8) * DAY,
+        windows=dict(windows),
+        train_end=ORIGIN + int(steps * 0.6) * interval,
+        validation_end=ORIGIN + int(steps * 0.8) * interval,
         observed_until=end,
-        generator=dict(seed=seed, n_users=n_users, n_items=n_items, days=days, candidates=candidates),
+        generator=dict(seed=seed, n_users=n_users, n_items=n_items, days=days, candidates=candidates,
+                       requests_per_day=requests_per_day, clock_origin=ORIGIN),
     )
     requests: list[Exposure] = []
     feedback: list[LoggedEvent] = []
-    for day in range(days):
+    for step in range(steps):
+        timestamp = ORIGIN + step * interval
         for user in range(n_users):
-            timestamp = base + day * DAY + int(rng.integers(0, DAY // 2))
-            # 候选全体曝光且均匀抽取，避免将未曝光样本当作负例。
-            chosen = rng.choice(n_items, size=candidates, replace=False).tolist()
+            chosen = rng.sample(range(n_items), candidates)
             rid = len(requests)
             requests.append(dict(request_id=rid, user_id=user, timestamp=timestamp, candidates=chosen))
-            short_interest = (user + day // 5) % categories
             for item in chosen:
-                interest = preferences[user, item_categories[item]] + appeal[item]
-                interest += .8 * (item_categories[item] == short_interest) + float(rng.normal(0, .25))
-                for action, offset in zip(ACTIONS, (-.6, -1.8, -2.3)):
-                    probability = 1 / (1 + math.exp(-(interest + offset)))
-                    if rng.random() < probability:
-                        delay = int(rng.integers(1, windows[action] + 1))
-                        if timestamp + delay <= end:
-                            feedback.append(dict(request_id=rid, item_id=item, action=action, timestamp=timestamp + delay))
+                for action in ACTIONS:
+                    if rng.random() < RATES[action]:
+                        observed = timestamp + rng.randint(1, windows[action])
+                        if observed <= end:
+                            feedback.append(dict(request_id=rid, item_id=item, action=action, timestamp=observed))
     feedback.sort(key=lambda row: (row['timestamp'], row['request_id'], row['item_id'], row['action']))
     with reserve_output_dir(Path(output_dir)):
-        write_lines(Path(output_dir) / 'items.txt', [dict(item_id=i, category=int(item_categories[i])) for i in range(n_items)])
+        write_lines(Path(output_dir) / 'items.txt', items)
         write_lines(Path(output_dir) / 'requests.txt', requests)
         write_lines(Path(output_dir) / 'feedback.txt', feedback)
         write_lines(Path(output_dir) / 'meta.txt', [meta])

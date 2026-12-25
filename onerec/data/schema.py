@@ -13,7 +13,7 @@ TASK = 'onerec_context'
 REQUESTS_FILE = 'requests_train.txt'
 REWARD_FILE = 'reward_train.txt'
 TIGER_FILE = 'tiger_train.txt'
-SIMULATOR_FILE = 'simulator.txt'
+EXPOSURES_FILE = 'exposures.jsonl'
 CHOSEN: Final = 'chosen'
 REJECTED: Final = 'rejected'
 
@@ -42,7 +42,14 @@ class UserContext(TypedDict):
     skip_seconds: int
 
 
-class Session(TypedDict):
+class PolicyFeedback(TypedDict, total=False):
+    """用于 GBPO 的会话须同时提供以下两项。"""
+
+    old: list[list[float]]
+    dislikes: list[bool]
+
+
+class Session(PolicyFeedback):
     user_id: int
     session_id: int
     timestamp: int  # 请求时间（秒）
@@ -76,6 +83,15 @@ class SessionExample(SessionSample, SessionInput):
 
 class CandidateList(SessionInput):
     target: list[ItemId]
+
+
+class LoggedExposure(CandidateList):
+    """历史请求、实际展示及逐视频反馈，old 按视频和 SID 码位排列。"""
+
+    events: list[Event]
+    videos: list[VideoFeedback]
+    dislikes: list[bool]
+    old: list[list[float]]
 
 
 class Preference(TypedDict):
