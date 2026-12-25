@@ -34,7 +34,10 @@ class Exposure:
 
 @torch.no_grad()
 def sample(generator: Generator, contexts: list[UserContext]) -> Exposure:
-    """固定曝光时的码位概率，后续多次更新期间不再改变。"""
+    """为每个用户抽取推荐视频，记录生成视频编码时每一步选中该数字的概率。
+
+    每次更新模型时，都用当前模型重新计算这些概率，与抽取时保存的概率比较。
+    """
     model = generator.model.eval()
     source = collate_user_features(generator.catalog, contexts)
     memory, padding = model.encode(source)
