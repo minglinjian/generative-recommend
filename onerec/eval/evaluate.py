@@ -1,5 +1,6 @@
 """测试时每个请求只使用得分最高的完整列表。"""
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
@@ -19,7 +20,7 @@ from onerec.training.cli import (
     add_threads,
     parser_for,
 )
-from onerec.data.dataset import batches, load_sessions
+from onerec.data.dataset import batches, input_fingerprint, load_sessions
 from onerec.data.schema import SessionExample
 from onerec.modules.generation import Generator
 from onerec.training.checkpoint import restore
@@ -34,13 +35,15 @@ class EvaluationData(NamedTuple):
     features: dict[int, torch.Tensor]
 
 
-def load_evaluation_data(catalog: Catalog, test_file: Path, items_file: Path) -> EvaluationData:
+def load_evaluation_data(catalog: Catalog, test_file: Path, items_file: Path,
+                         config: Mapping[str, object]) -> EvaluationData:
     """列表评估额外使用商品向量计算覆盖率和多样性。"""
     products = load_items(items_file)
     features = dict(zip(products['item_ids'].tolist(), products['embeddings']))
     if features.keys() != set(catalog.item_ids):
         raise ValueError('商品向量与目录不一致')
-    return EvaluationData(catalog, load_sessions(test_file), features)
+    signature = input_fingerprint(config, catalog.fingerprint)
+    return EvaluationData(catalog, load_sessions(test_file, signature), features)
 
 
 def evaluate(model: OneRecBase, data: EvaluationData, beam_width: int, batch_size: int) -> dict[str, object]:
@@ -80,8 +83,9 @@ def main() -> None:
     args = parser.parse_args()
     torch.set_num_threads(args.threads)
     catalog = Catalog.load(args.catalog)
-    data = load_evaluation_data(catalog, args.test_file, args.items)
-    result = evaluate(restore(args.checkpoint, catalog), data, args.beam_width, args.batch_size)
+    model = restore(args.checkpoint, catalog)
+    data = load_evaluation_data(catalog, args.test_file, args.items, model.config)
+    result = evaluate(model, data, args.beam_width, args.batch_size)
     print(json.dumps(result, indent=2, allow_nan=False))
 
 

@@ -9,6 +9,7 @@ from common.runtime import reserve_output_dir
 from common.samples import INPUT_CONFIG
 from common.training import setup_training, training_loader
 
+from onerec.data.dataset import input_fingerprint, load_encoded
 from onerec.data.schema import REWARD_FILE
 from onerec.features.batching import reward_batch
 from onerec.training.checkpoint import REWARD, output_for
@@ -25,8 +26,9 @@ def train(args: Namespace) -> None:
     """
     setup_training(args.epochs, args.batch_size, args.learning_rate, args.seed, args.threads)
     config_row, = read_lines(args.train_file.parent / INPUT_CONFIG)
-    rows = read_lines(args.train_file)
-    valid = read_lines(args.validation_file)
+    signature = input_fingerprint(config_row, config_row['catalog'])
+    rows = load_encoded(args.train_file, signature)
+    valid = load_encoded(args.validation_file, signature)
     model = RewardModel(**shared_model_config(config_row, rows, args))
     loader = training_loader(rows, args.batch_size, args.seed, collate_fn=reward_batch)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)

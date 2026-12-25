@@ -43,8 +43,9 @@ class UserContext(TypedDict):
 
 
 class PolicyFeedback(TypedDict, total=False):
-    """用于 GBPO 的会话须同时提供以下两项。"""
+    """用于 GBPO 的会话须同时提供以下三项。"""
 
+    catalog: str  # 历史策略生成逐码位概率时使用的目录指纹
     old: list[list[float]]
     dislikes: list[bool]
 

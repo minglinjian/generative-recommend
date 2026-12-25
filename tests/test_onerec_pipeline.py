@@ -9,7 +9,7 @@ from common.json_io import read_lines, write_lines
 from common.samples import Split
 from onerec.eval import evaluate, export
 from onerec.data.exposures import load_exposures
-from onerec.data.dataset import encode_lists, load_sessions
+from onerec.data.dataset import encode_lists, input_fingerprint, load_sessions
 from onerec.data.prepare import DEFAULT_MIN_REWARD, prepare
 from onerec.training.checkpoint import POLICY, REWARD, VERSION, restore
 from onerec.training.cli import DATA, training_parser
@@ -55,12 +55,28 @@ def test_pipeline(tmp_path, monkeypatch, capsys, request_data):
     train_file = (directory / f'{Split.TRAIN}.txt').rename(directory / 'requests.txt')
     validation = directory / f'{Split.VALIDATION}.txt'
     exposure_file = directory / 'requests_train.txt'
-    training_rows = load_sessions(exposure_file)
+    signature = input_fingerprint(read_lines(directory / "config.txt")[0], catalog.fingerprint)
+    training_rows = load_sessions(exposure_file, signature)
     size = len(training_rows[0]['target'])
     # 各训练入口只读取准备好的输入文件。
     manifest = (directory / 'meta.txt').rename(tmp_path / 'simulation-meta.txt')
     shared = ['--catalog', catalog_file]
     common = ['--train-file', train_file, '--validation-file', validation, '--epochs', 1]
+    # 商品与码本容量相同，只有商品到 SID 的映射不同。
+    other = Catalog(ids, catalog.codes[::-1], catalog.raw_sizes)
+    other.save(tmp_path / 'other.json')
+    foreign = tmp_path / 'foreign'
+    prepare(foreign, tmp_path / 'other.json', tmp_path / 'items.txt', users=4, sessions=6, session_size=2)
+    with pytest.raises(ValueError, match='商品目录或输入配置'):
+        run(train, *common, '--validation-file', foreign / 'validation.txt', '--output-dir', tmp_path / 'invalid')
+    mixed = tmp_path / 'mixed.txt'
+    write_lines(mixed, [read_lines(directory / 'test.txt')[0], read_lines(foreign / 'test.txt')[0]])
+    with pytest.raises(ValueError, match='第 2 行.*商品目录或输入配置'):
+        evaluate.load_evaluation_data(catalog, mixed, directory / 'items.txt', read_lines(directory / 'config.txt')[0])
+    config, = read_lines(directory / 'config.txt')
+    with pytest.raises(ValueError, match='输入配置'):
+        evaluate.load_evaluation_data(catalog, directory / 'test.txt', directory / 'items.txt',
+                                      dict(config, max_history=config['max_history'] + 1))
     model = tmp_path / 'moe'
     rm = tmp_path / 'reward'
     aligned = tmp_path / 'aligned'
@@ -202,7 +218,7 @@ def test_pipeline(tmp_path, monkeypatch, capsys, request_data):
         assert (record['positive'], record['negative']) == (counts['positive'], counts['negative'])
     run(export, '--catalog', catalog_file, '--checkpoint', policy / 'best.pt',
         '--request', directory / 'request.txt')
-    row = load_sessions(directory / f'{Split.TEST}.txt')[0]
+    row = load_sessions(directory / f'{Split.TEST}.txt', signature)[0]
     expected_lists = Generator(trained, catalog).recommend([row['history']], contexts=[row['context']])
     assert json.loads(capsys.readouterr().out)['recommendations'] == expected_lists[0]
     assert (model / 'best.pt').read_bytes() == original
@@ -221,7 +237,7 @@ def test_pipeline(tmp_path, monkeypatch, capsys, request_data):
     assert not set(json.loads(capsys.readouterr().out)['recommendations'][0]['items']) & {10, 30}
     # 准备完成后，训练只依赖样本、清单与目录。
     (directory / 'sessions.txt').rename(tmp_path / 'raw.txt')
-    assert load_sessions(exposure_file) == training_rows
+    assert load_sessions(exposure_file, signature) == training_rows
 
 
 def test_restore_unknown_architecture_raises(tmp_path, request_data):
@@ -240,7 +256,7 @@ def test_evaluation_rejects_mismatched_items(tmp_path):
     items = tmp_path / 'items.txt'
     write_lines(items, [dict(item_id=i, embedding=[1., 0.]) for i in (10, 30)])
     with pytest.raises(ValueError, match='商品向量与目录不一致'):
-        evaluate.load_evaluation_data(catalog, tmp_path / 'test.txt', items)
+        evaluate.load_evaluation_data(catalog, tmp_path / 'test.txt', items, {})
 
 
 def test_import_policy_feedback(tmp_path, request_data):
@@ -261,13 +277,23 @@ def test_import_policy_feedback(tmp_path, request_data):
         prepare(tmp_path / 'prepared', tmp_path / 'catalog.json', tmp_path / 'items.txt',
                 source=tmp_path / name, cutoffs=[160, 200, 240], session_size=1, min_reward=0)
 
+    with pytest.raises(ValueError, match='历史策略目录指纹'):
+        build('unsigned.txt')
+    for session in sessions[1:4]:
+        session['catalog'] = catalog.fingerprint
+    other = Catalog(catalog.item_ids, catalog.codes[::-1], catalog.raw_sizes)
+    sessions[2]['catalog'] = other.fingerprint
+    with pytest.raises(ValueError, match='历史策略目录指纹'):
+        build('wrong-catalog.txt')
+    sessions[2]['catalog'] = catalog.fingerprint
     sessions[1].pop('dislikes')
     with pytest.raises(ValueError, match='同时提供'):
         build('partial.txt')
     sessions[1].pop('old')
+    sessions[1].pop('catalog')
     with pytest.raises(ValueError, match='全部提供'):
         build('missing.txt')
-    sessions[1].update(old=[[0.2, 0.4]], dislikes=[True])
+    sessions[1].update(catalog=catalog.fingerprint, old=[[0.2, 0.4]], dislikes=[True])
     build('complete.txt')
     logs = load_exposures(tmp_path / 'prepared/exposures.jsonl', catalog)
     assert [r['old'] for r in logs] == [r['old'] for r in sessions[1:4]]

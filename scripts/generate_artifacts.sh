@@ -49,6 +49,22 @@ data="$one/shared/data"
 # V1 和 V2 共用固定切分和监督训练循环。准备时编码 SID，训练和推理统一组装 FeatureBatch。
 python3 -m onerec.data.prepare --catalog artifacts/rqkmeans/output/catalog.json --items artifacts/rqkmeans/data/items.txt --output-dir "$data"
 python3 -m common.sample_checks "$data"
+python3 - "$data" <<'CHECK_INPUTS'
+import sys
+from pathlib import Path
+from common.json_io import read_lines
+from common.samples import INPUT_CONFIG, Split
+from onerec.data.dataset import input_fingerprint, load_encoded
+from onerec.data.schema import REQUESTS_FILE, REWARD_FILE, TIGER_FILE
+from semantic_ids.catalog import Catalog
+
+data = Path(sys.argv[1])
+config, = read_lines(data / INPUT_CONFIG)
+signature = input_fingerprint(config, Catalog.load(data / 'catalog.json').fingerprint)
+files = [f'{split}.txt' for split in Split.ALL]
+for name in [*files, REWARD_FILE, REQUESTS_FILE, TIGER_FILE]:
+    load_encoded(data / name, signature)
+CHECK_INPUTS
 python3 -m onerec.v1.train \
   --train-file "$data/train.txt" \
   --validation-file "$data/validation.txt" \

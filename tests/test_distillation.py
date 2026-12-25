@@ -141,3 +141,23 @@ def test_training_and_independent_reload(prepared, tmp_path, method, metric):
                                   str(output / 'best.pt'), '--request', str(request_path)],
                                  check=True, capture_output=True, text=True)
         assert len(json.loads(exported.stdout)) == len(request['candidates'])
+
+
+def test_teacher_input_contract(prepared, tmp_path):
+    """同形状的商品索引或不同的窗口不能直接交给历史教师。"""
+    teacher = tmp_path / 'teacher'
+    train_teacher(prepared, teacher, split_files=split_paths(prepared),
+                  epochs=1, d_model=8, nhead=2, num_layers=1)
+    config, = read_lines(prepared / 'config.txt')
+    changes = dict(item_ids=[i + 100 for i in config['item_ids']], max_history=config['max_history'] + 1,
+                   window_seconds=config['window_seconds'] + 1, feature_version=config['feature_version'] + 1,
+                   feature_state=dict(config['feature_state'], means=[0.] * len(config['feature_state']['means'])),
+                   item_fingerprint='错误指纹')
+    for field, value in changes.items():
+        directory = tmp_path / field
+        directory.mkdir()
+        write_lines(directory / 'config.txt', [{**config, field: value}])
+        with pytest.raises(ValueError, match=field):
+            train(directory, tmp_path / 'student', split_files=split_paths(prepared),
+                  teacher_checkpoint=teacher / 'best.pt', method='logit', epochs=1)
+    assert not (tmp_path / 'student').exists()

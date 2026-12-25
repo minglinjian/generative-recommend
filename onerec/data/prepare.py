@@ -16,7 +16,7 @@ from semantic_ids.catalog import Catalog
 from tiger.data.dataset import encode_target
 from tiger.data.schema import TargetExample
 
-from .dataset import build_sample, decoder_batch, encode_lists
+from .dataset import build_sample, decoder_batch, encode_lists, input_fingerprint
 from .exposures import validate_policy
 from .schema import (
     REQUESTS_FILE, REWARD_FILE, TIGER_FILE, EXPOSURES_FILE, TASK,
@@ -134,6 +134,10 @@ def prepare(
     integer(max_history, '历史长度', 1)
     if not 0 <= min_reward <= 1:
         raise ValueError('监督奖励阈值须位于 [0,1]')
+    config = dict(windows=windows, max_history=max_history, session_size=session_size,
+                  vocab_size=item_catalog.vocabulary.size, sid_length=len(item_catalog.sizes),
+                  catalog=item_catalog.fingerprint)
+    signature = input_fingerprint(config, item_catalog.fingerprint)
     examples: dict[str, list[JsonRow]] = {split: [] for split in Split.ALL}
     sessions_by_id = {r['session_id']: r for r in rows}
     exposures = []
@@ -146,23 +150,25 @@ def prepare(
             row = build_sample(by_user[user], target['timestamp'], sequences[user],
                                windows, max_history=max_history, row=target)
             source_batch, codes = encode_lists(item_catalog, [row])
-            encoded = dict(user_id=user,
+            encoded = dict(input_fingerprint=signature, user_id=user,
                             profile=source_batch.profile[0].tolist(), short=source_batch.short[0].tolist(),
                             long=source_batch.long[0].tolist())
             # 奖励模型及偏好采样使用全部曝光，监督训练只使用高奖励会话。
             reward = dict(**encoded, codes=codes[0].tolist(), reward=row['reward'])
             if split == Split.TRAIN:
                 session = sessions_by_id[target['session_id']]
-                if 'old' in session or 'dislikes' in session:
+                if 'old' in session or 'dislikes' in session or 'catalog' in session:
                     if 'old' not in session or 'dislikes' not in session:
-                        raise ValueError('GBPO 需要同时提供历史概率和点踩记录')
+                        raise ValueError('GBPO 需要同时提供历史目录指纹、概率和点踩记录')
+                    if session.get('catalog') != item_catalog.fingerprint:
+                        raise ValueError(f"会话 {session['session_id']} 的历史策略目录指纹缺失或不匹配")
                     validate_policy(session['videos'], session['dislikes'], session['old'],
                                     session_size, len(item_catalog.sizes))
-                    exposures.append(dict(catalog=item_catalog.fingerprint, windows=windows,
+                    exposures.append(dict(catalog=session['catalog'], windows=windows,
                                           profile=by_user[user], timestamp=target['timestamp'],
                                           events=sequences[user][:target['history_end']],
                                           videos=session['videos'], dislikes=session['dislikes'], old=session['old']))
-                requests.append(row)
+                requests.append(dict(row, input_fingerprint=signature))
                 rewards.append(reward)
                 if row['reward'] < min_reward:
                     continue
@@ -178,7 +184,7 @@ def prepare(
                     sessions=fingerprint(rows), items=fingerprint(features))
 
     if exposures and len(exposures) != len(requests):
-        raise ValueError('用于 GBPO 的训练会话须全部提供历史概率和点踩记录')
+        raise ValueError('用于 GBPO 的训练会话须全部提供历史目录指纹、概率和点踩记录')
 
     def assets(directory: Path) -> None:
         """在同一准备目录中保存语义目录、原始会话和商品特征。
@@ -187,7 +193,7 @@ def prepare(
         """
         write_lines(directory / REQUESTS_FILE, requests)
         write_lines(directory / REWARD_FILE, rewards)
-        write_lines(directory / TIGER_FILE, single_targets)
+        write_lines(directory / TIGER_FILE, (dict(r, input_fingerprint=signature) for r in single_targets))
         item_catalog.save(directory / 'catalog.json')
         write_lines(directory / USERS_FILE, user_rows)
         if exposures:
@@ -201,9 +207,6 @@ def prepare(
         write_lines(directory / 'sessions.txt', rows)
         write_lines(directory / 'items.txt', features)
 
-    config = dict(windows=windows, max_history=max_history, session_size=session_size,
-                  vocab_size=item_catalog.vocabulary.size, sid_length=len(item_catalog.sizes),
-                  catalog=item_catalog.fingerprint)
     return save_samples(output_dir, TASK, examples, metadata, assets, input_config=config)
 
 

@@ -6,7 +6,7 @@ from typing import Any
 
 import torch
 
-from onerec.data.dataset import batches, load_sessions
+from onerec.data.dataset import batches, input_fingerprint, load_encoded
 from onerec.features.batching import reward_batch
 from onerec.reward.model import RewardModel
 from semantic_ids.catalog import Catalog
@@ -53,7 +53,7 @@ def main() -> None:
     args = parser.parse_args()
     catalog = Catalog.load(args.catalog)
     model = restore(args.checkpoint, catalog, REWARD)
-    rows = load_sessions(args.test_file)
+    rows = load_encoded(args.test_file, input_fingerprint(model.config, catalog.fingerprint))
     print(json.dumps(evaluate(model, rows, args.batch_size), indent=2))
 
 

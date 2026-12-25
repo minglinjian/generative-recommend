@@ -4,7 +4,7 @@ from random import Random
 
 from semantic_ids.catalog import Catalog
 
-from .schema import CATEGORIES, DAY, Profile, Session
+from .schema import CATEGORIES, DAY, Profile, Session, VideoFeedback
 
 
 def simulate_profiles(users: int, seed: int) -> list[Profile]:
@@ -38,7 +38,7 @@ def simulate(
             selected = rng.sample(catalog.item_ids, size)
             remaining = counts.copy()
             old = []
-            videos = []
+            videos: list[VideoFeedback] = []
             dislikes = []
             for item in selected:
                 # 均匀抽视频时，下一位概率等于该分支剩余视频数占当前前缀的比例。
@@ -55,5 +55,5 @@ def simulate(
                 videos.append(dict(item_id=item, duration=duration, watch=watch, liked=liked))
             start = interval * step
             rows.append(dict(user_id=profile['user_id'], session_id=len(rows), timestamp=start,
-                             mature_at=start + interval - 1, videos=videos, old=old, dislikes=dislikes))
+                             mature_at=start + interval - 1, catalog=catalog.fingerprint, videos=videos, old=old, dislikes=dislikes))
     return rows, [interval * step for step in range(sessions - 2, sessions + 1)]

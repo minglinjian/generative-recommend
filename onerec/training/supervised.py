@@ -9,7 +9,7 @@ from common.json_io import read_lines
 from common.runtime import reserve_output_dir
 from common.samples import INPUT_CONFIG
 from common.training import setup_training, training_loader
-from onerec.data.dataset import batches
+from onerec.data.dataset import batches, input_fingerprint, load_encoded
 from onerec.features.batching import training_batch
 from onerec.modules.base import OneRecBase
 from onerec.training.checkpoint import POLICY, output_for
@@ -28,8 +28,9 @@ def train(args: Namespace, factory: Callable[..., OneRecBase]) -> None:
     config_row, = read_lines(args.train_file.parent / INPUT_CONFIG)
     if not math.isfinite(args.balance_weight) or args.balance_weight < 0:
         raise ValueError('负载均衡权重须非负且有限')
-    rows = read_lines(args.train_file)
-    valid = read_lines(args.validation_file)
+    signature = input_fingerprint(config_row, config_row['catalog'])
+    rows = load_encoded(args.train_file, signature)
+    valid = load_encoded(args.validation_file, signature)
     loader = training_loader(rows, args.batch_size, args.seed, collate_fn=training_batch)
 
     config = dict(**shared_model_config(config_row, rows, args), experts=args.experts, top_k=args.top_k,

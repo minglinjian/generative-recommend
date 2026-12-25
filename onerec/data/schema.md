@@ -16,7 +16,7 @@ V1 和 V2 共用 `artifacts/onerec/shared/data/` 下的会话数据。每个 `.t
 
 `train.txt` 每行是一条达到 `--min-reward` 的监督样本。`user_id` 标识用户，`profile` 是按字段顺序排列的画像，`short` 和 `long` 每行拼接商品码和行为特征。`inputs` 在每件商品前插入起始标记，`labels` 在商品间插入忽略位。两者长度相同。
 
-`config.txt` 提供词表大小、SID 长度、列表长度、历史窗口和目录指纹。训练只需将输入和标签转为张量并补齐变长序列。`validation.txt` 和 `test.txt` 保留全部有效请求，额外包含真实曝光、反馈和未展平的商品码 `codes`，用于选模和独立评估。
+`config.txt` 提供词表大小、SID 长度、列表长度、历史窗口和目录指纹。准备程序将这六项配置的内容指纹写入训练、验证、测试以及 `reward_train.txt`、`requests_train.txt`、`tiger_train.txt` 的每一行，字段名为 `input_fingerprint`。训练和评估按行核对指纹，文件改名或移动后仍可校验。指纹缺失或不匹配时，请选用配套文件或重新准备数据。`validation.txt` 和 `test.txt` 保留全部有效请求，额外包含真实曝光、反馈和未展平的商品码 `codes`，用于选模和独立评估。
 
 [切分时](sessions.py)，只有请求前已有历史、反馈不晚于训练截止时刻成熟的曝光才能成为有效训练会话。奖励训练和偏好采样保留低奖励会话，监督训练与单商品对照只使用达到 `--min-reward` 的会话。
 
@@ -141,7 +141,7 @@ V1 每轮对齐在 `v1/alignment/` 下保存一个文件，例如 `pairs_1.txt`�
 
 [随机示例](synthetic.py)每屏从目录中随机抽取不重复的视频，随机生成观看时长、点赞和点踩，用于验证流程。每个 SID 码位的历史概率等于该分支剩余视频数除以当前前缀下的剩余视频数。各码位概率相乘等于从剩余视频中抽中这件商品的概率。
 
-导入 `sessions.txt` 时，为全部有效训练会话同时提供与 `videos` 并列的 `old` 和 `dislikes`，准备命令就会写出下述日志。省略这两项仍可训练 SFT 和 V1。
+导入 `sessions.txt` 时，为全部有效训练会话同时提供与 `videos` 并列的 `catalog`、`old` 和 `dislikes`。`catalog` 必须来自记录概率时使用的历史策略目录。准备程序核对该指纹与 `--catalog` 一致后，将原指纹和概率一同写入曝光日志。三项全部省略时仍可训练 SFT 和 V1。
 
 `artifacts/onerec/shared/data/exposures.jsonl` 每行记录一次训练期曝光。真实日志按下表整理后，直接作为奖励评估和 GBPO 的 `--train-file`。只纳入反馈已成熟的训练记录，验证和测试曝光不得进入训练集。
 

@@ -125,7 +125,7 @@ def test_feature_change_affects_only_its_branch(request_data, channel):
 def test_imported_profile_and_future_exclusion(tmp_path, request_data):
     from common.json_io import read_lines, write_lines
     from common.samples import Split
-    from onerec.data.dataset import load_sessions
+    from onerec.data.dataset import input_fingerprint, load_sessions
     from onerec.features.batching import reward_batch
     from onerec.data.prepare import prepare
     from onerec.data.schema import USERS_FILE
@@ -145,7 +145,8 @@ def test_imported_profile_and_future_exclusion(tmp_path, request_data):
             profiles=tmp_path / 'profiles.txt', session_size=1, min_reward=0, cutoffs=[160, 200, 240], **windows)
     assert not (directory / 'exposures.jsonl').exists()
     train_file = directory / 'requests_train.txt'
-    examples = load_sessions(train_file)
+    signature = input_fingerprint(read_lines(directory / "config.txt")[0], catalog.fingerprint)
+    examples = load_sessions(train_file, signature)
     first = examples[0]
     assert first['history'] == [events[0]['item_id']]
     assert first['target'] == [events[1]['item_id']]
@@ -166,4 +167,4 @@ def test_imported_profile_and_future_exclusion(tmp_path, request_data):
     # 训练无需回查用户或会话日志。
     (directory / USERS_FILE).unlink()
     (directory / 'sessions.txt').unlink()
-    assert load_sessions(train_file)[0] == first
+    assert load_sessions(train_file, signature)[0] == first

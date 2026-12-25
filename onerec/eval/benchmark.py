@@ -6,13 +6,12 @@ from typing import cast
 
 import torch
 
-from common.json_io import read_lines
 from common.runtime import load_checkpoint, reserve_output_dir, write_json
 from semantic_ids.catalog import Catalog
 from common.training import setup_training, training_loader
 from common.validation import integer
 from generation.transformer import TransformerConfig
-from onerec.data.dataset import batches, load_sessions
+from onerec.data.dataset import batches, input_fingerprint, load_encoded, load_sessions
 from tiger.data.schema import TargetExample
 from onerec.data.schema import SessionExample, TIGER_FILE
 from tiger.data.dataset import SequenceDataset, collate_examples
@@ -45,7 +44,8 @@ def tiger_baseline(args: Namespace, data: EvaluationData, config: TransformerCon
     :return: 最优基线模型在测试会话上的列表指标。
     """
     size = len(data.rows[0]['target'])
-    dataset = SequenceDataset(cast(list[TargetExample], read_lines(args.train_file)))
+    signature = input_fingerprint(config, data.catalog.fingerprint)
+    dataset = SequenceDataset(cast(list[TargetExample], load_encoded(args.train_file, signature)))
     loader = training_loader(dataset, args.batch_size, args.seed, collate_examples)
     # 显式选取共用参数，避免把列表长度或专家路由配置传给单商品模型。
     model = GenerativeRecommender(
@@ -72,7 +72,7 @@ def tiger_baseline(args: Namespace, data: EvaluationData, config: TransformerCon
             predictions.extend([v['item_id'] for v in choices] for choices in results)
         return metrics(rows, predictions, data.features, size)
 
-    valid = load_sessions(args.validation_file)
+    valid = load_sessions(args.validation_file, signature)
     best = -1.
     for epoch in range(1, args.epochs + 1):
         train_epoch(model, loader, optimizer, 'cpu', epoch)
@@ -103,12 +103,13 @@ def main() -> None:
     args = parser.parse_args()
     variants = [name for name in ('dense', 'moe', 'alignment', 'v2', 'gbpo') if getattr(args, name)]
     setup_training(args.epochs, args.batch_size, args.learning_rate, args.seed, args.threads)
-    data = load_evaluation_data(Catalog.load(args.catalog), args.test_file, args.items)
+    catalog = Catalog.load(args.catalog)
+    models = {name: restore(getattr(args, name), catalog) for name in variants}
+    if len({input_fingerprint(model.config, catalog.fingerprint) for model in models.values()}) != 1:
+        raise ValueError('对照模型的输入配置须一致')
+    data = load_evaluation_data(catalog, args.test_file, args.items, models['dense'].config)
     integer(args.beam_width, '对照搜索宽度', len(data.rows[0]['target']))
     with reserve_output_dir(args.output_dir):
-        models = {name: restore(getattr(args, name), data.catalog) for name in variants}
-        if len({model.config['max_history'] for model in models.values()}) != 1:
-            raise ValueError('对照模型的最大历史长度须一致')
         torch.manual_seed(args.seed)
         report: dict[str, object] = dict(tiger=tiger_baseline(args, data, models['dense'].config))
         for name, model in models.items():

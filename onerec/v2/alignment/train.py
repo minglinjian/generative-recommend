@@ -11,7 +11,7 @@ from common.runtime import reserve_output_dir
 from common.validation import integer
 from common.training import setup_training
 
-from onerec.data.dataset import batches, load_sessions
+from onerec.data.dataset import batches, input_fingerprint, load_encoded
 from onerec.modules.generation import Generator
 from onerec.training.checkpoint import POLICY, output_for, restore
 from onerec.training.cli import EXPOSURES, V2_SFT, add_session_inputs, training_parser
@@ -36,7 +36,7 @@ def train(args: Namespace) -> None:
     model.eval()
     generator = Generator(model, catalog)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
-    valid = load_sessions(args.validation_file)
+    valid = load_encoded(args.validation_file, input_fingerprint(model.config, catalog.fingerprint))
     with reserve_output_dir(args.output_dir):
         output = output_for(args, catalog.fingerprint, model, POLICY)
         best = math.inf

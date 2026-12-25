@@ -8,8 +8,8 @@ import torch
 from torch import Tensor
 from torch.nn.utils.rnn import pad_sequence
 
-from common.json_io import read_lines
-from common.schema import ItemId
+from common.json_io import fingerprint, read_lines
+from common.schema import ItemId, JsonRow
 from common.validation import integer
 from onerec.data.schema import (
     ACTIVITY, BEHAVIOR_SIZES, CATEGORIES, DAY, PROFILE_FIELDS, REGISTRATION,
@@ -25,9 +25,24 @@ from .schema import (
 T = TypeVar('T')
 
 
-def load_sessions(path: Path) -> list[SessionExample]:
+def input_fingerprint(config: Mapping[str, object], catalog: str) -> str:
+    """仅绑定影响样本编码的输入配置，允许不同模型架构共享样本。"""
+    fields = ('windows', 'max_history', 'session_size', 'vocab_size', 'sid_length')
+    return fingerprint(dict(catalog=catalog, **{key: config[key] for key in fields}))
+
+
+def load_encoded(path: Path, expected: str) -> list[JsonRow]:
+    """逐行核对输入指纹，避免混用同维度、不同商品编码的样本。"""
+    rows = read_lines(path)
+    for index, row in enumerate(rows, 1):
+        if row.get('input_fingerprint') != expected:
+            raise ValueError(f'{path} 第 {index} 行的商品目录或输入配置不匹配，请使用配套数据')
+    return rows
+
+
+def load_sessions(path: Path, expected: str) -> list[SessionExample]:
     """一行就是一次带上下文和目标列表的曝光。"""
-    return cast(list[SessionExample], read_lines(path))
+    return cast(list[SessionExample], load_encoded(path, expected))
 
 
 @overload

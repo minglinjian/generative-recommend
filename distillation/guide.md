@@ -51,7 +51,7 @@ python3 -m mtgr.train \
 
 ### 2. 冻结教师，用软标签训练新学生
 
-用 `--method` 指定 `logit`、`feature` 或 `relation`。窗口 Token 上限从教师权重读取。每个批次里，教师和学生读取相同历史和候选。[训练程序](epoch.py)用成熟标签计算 BCE，用教师预测计算蒸馏损失。即使某个标签尚未成熟，该候选仍能获得教师的软标签。总损失为 `BCE + 蒸馏权重 × 蒸馏损失`，权重由 `--weight` 指定。教师始终冻结，表示蒸馏还会一起更新学生侧的投影层。
+用 `--method` 指定 `logit`、`feature` 或 `relation`。窗口 Token 上限从教师权重读取。训练前会核对教师权重和当前数据的商品 ID 映射、商品指纹、特征版本、特征统计、静态历史上限和聚合窗口时长。若不一致，请使用配套数据或在当前数据上重新训练教师。每个批次里，教师和学生读取相同历史和候选。[训练程序](epoch.py)用成熟标签计算 BCE，用教师预测计算蒸馏损失。即使某个标签尚未成熟，该候选仍能获得教师的软标签。总损失为 `BCE + 蒸馏权重 × 蒸馏损失`，权重由 `--weight` 指定。教师始终冻结，表示蒸馏还会一起更新学生侧的投影层。
 
 ```bash
 python3 -m distillation.train \
@@ -97,7 +97,7 @@ python3 -m din.evaluate --checkpoint artifacts/din/logit/best.pt \
 
 ## 如何保证对照可比
 
-各组学生模型保持相同的 `--d-model`、随机种子和训练预算。蒸馏自动沿用教师的历史长度和 Token 上限，基线也要使用相同配置。温度和 `--weight` 仅使用验证集选择，不根据测试结果调参。
+各组学生模型保持相同的 `--d-model`、随机种子和训练预算。蒸馏要求数据的历史长度与教师一致，并沿用教师的 Token 上限，基线也要使用相同配置。温度和 `--weight` 仅使用验证集选择，不根据测试结果调参。
 
 `history.jsonl` 记录批次平均损失、跳过数及验证指标。按验证集成熟标签 BCE 选择 `best.pt`。测试报告写入各模型的 `output/evaluation.json`，评估时可用 `--timings` 另存前向耗时，如 `artifacts/din/logit/output/timings.json`。
 

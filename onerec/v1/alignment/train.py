@@ -8,12 +8,12 @@ import torch
 
 from semantic_ids.catalog import Catalog
 
-from common.json_io import read_lines, write_lines
+from common.json_io import write_lines
 from common.runtime import reserve_output_dir
 from common.training import setup_training, training_loader
 from common.validation import integer
 
-from onerec.data.dataset import batches, load_sessions
+from onerec.data.dataset import batches, input_fingerprint, load_encoded, load_sessions
 from onerec.data.schema import REQUESTS_FILE
 from onerec.features.batching import preference_batch, training_batch
 from onerec.training.checkpoint import POLICY, REWARD, output_for, restore
@@ -43,11 +43,14 @@ def train(args: Namespace) -> None:
         raise ValueError('IPA 实验需要 V1 监督模型')
     reward = restore(args.reward, catalog, REWARD).requires_grad_(False)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
-    training = load_sessions(args.exposures_file)
-    supervised = read_lines(args.train_file)
+    signature = input_fingerprint(model.config, catalog.fingerprint)
+    if signature != input_fingerprint(reward.config, catalog.fingerprint):
+        raise ValueError('奖励模型与生成模型的输入配置不一致')
+    training = load_sessions(args.exposures_file, signature)
+    supervised = load_encoded(args.train_file, signature)
     collate_pairs = partial(preference_batch, catalog)
     ntp_loader = training_loader(supervised, args.batch_size, args.seed, collate_fn=training_batch)
-    valid = load_sessions(args.validation_file)
+    valid = load_encoded(args.validation_file, signature)
     with reserve_output_dir(args.output_dir):
         output = output_for(args, catalog.fingerprint, model, POLICY)
         best = math.inf

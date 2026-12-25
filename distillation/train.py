@@ -7,6 +7,7 @@ import torch
 from torch import nn
 
 from common.cli import MTGR, add_sample_files, parser_for, training_options
+from common.json_io import fingerprint
 from common.runtime import reserve_output_dir
 from common.samples import Split, training_files
 from common.schema import FilePath, SplitFiles
@@ -68,13 +69,19 @@ def train(
     torch.set_num_threads(threads)
     torch.manual_seed(seed)
     started = time.perf_counter()
-    teacher, _ = load_teacher(teacher_checkpoint)
+    teacher, state = load_teacher(teacher_checkpoint)
     teacher.eval().requires_grad_(False)
     # 两个模型必须看到相同的历史范围，才能按候选位置对齐输出。
     max_tokens = teacher.config['max_tokens']
 
     datasets, index, inputs = load_data(
         data_dir, max_tokens, split_files=training_files(split_files))
+    # 同一内部编号须对应同一商品，窗口与特征处理也须与教师训练时一致。
+    if fingerprint(inputs['items']) != inputs['item_fingerprint']:
+        raise ValueError('蒸馏数据的商品资料与 item_fingerprint 不一致')
+    for field in ('item_ids', 'item_fingerprint', 'feature_version', 'feature_state', 'max_history', 'window_seconds'):
+        if inputs[field] != state['input_config'][field]:
+            raise ValueError(f'蒸馏数据与教师的输入配置不一致：{field}')
     features = inputs['feature_state']
     baseline = inputs['baseline']
     max_history = inputs['max_history']

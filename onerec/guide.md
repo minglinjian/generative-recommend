@@ -80,7 +80,7 @@ python3 -m onerec.eval.benchmark \
 
 ## 接入自己的会话
 
-要同时准备 V2 的 GBPO 输入，请为每条有效训练会话提供 `old` 和 `dislikes`，详见[逐视频曝光日志](data/schema.md#v2-历史曝光日志)。
+要同时准备 V2 的 GBPO 输入，请为每条有效训练会话提供历史策略的目录指纹 `catalog`、逐码位概率 `old` 和点踩标记 `dislikes`，详见[逐视频曝光日志](data/schema.md#v2-历史曝光日志)。
 
 按[原始会话格式和切分规则](data/schema.md#原始会话与切分规则)准备日志和配套的商品向量、目录。在第 1 步的会话准备命令中，用 `--source` 指定日志路径，`--session-size` 指定每行展示的视频数，`--cutoffs` 依次传入训练、验证和测试的结束时间。
 
